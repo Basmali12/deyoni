@@ -1,0 +1,9 @@
+{
+  "name": "deyoni-local-standalone",
+  "version": "1.6.0",
+  "private": true,
+  "scripts": {
+    "dev": "node server.cjs",
+    "start": "node server.cjs"
+  }
+}
