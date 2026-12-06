@@ -4,7 +4,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
 ROOT=Path('/opt/deyoni-whatsapp/tenants')
-IMAGE='devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
+IMAGE='devlikeapro/waha@sha256:64aa714ae0c25441e2e94f2bcc91ad2174656c5598d7861be4052c9fe5b53022'
 SECRET=os.environ['BRIDGE_SECRET']
 locks={};locks_guard=threading.Lock()
 def lock_for(tenant):
@@ -50,10 +50,10 @@ def provision(tenant,number):
         for folder in ['sessions','media']:(directory/folder).mkdir(mode=0o700,exist_ok=True)
         c={'apiKey':secrets.token_hex(32),'password':secrets.token_hex(24),'phone':number,'attempts':{}}
         write_json(directory/'config.json',c)
-        env=directory/'.env';env.write_text('WAHA_API_KEY='+c['apiKey']+'\nWAHA_DASHBOARD_USERNAME=admin\nWAHA_DASHBOARD_PASSWORD='+c['password']+'\nWHATSAPP_SWAGGER_USERNAME=admin\nWHATSAPP_SWAGGER_PASSWORD='+c['password']+'\nWHATSAPP_DEFAULT_ENGINE=WEBJS\nWAHA_PRINT_QR=False\n');env.chmod(0o600)
+        env=directory/'.env';env.write_text('WAHA_API_KEY='+c['apiKey']+'\nWAHA_DASHBOARD_USERNAME=admin\nWAHA_DASHBOARD_PASSWORD='+c['password']+'\nWHATSAPP_SWAGGER_USERNAME=admin\nWHATSAPP_SWAGGER_PASSWORD='+c['password']+'\nWHATSAPP_DEFAULT_ENGINE=NOWEB\nWAHA_PRINT_QR=False\n');env.chmod(0o600)
     info=inspect(name)
     if not info:
-        command('docker','run','-d','--name',name,'--label','deyoni.managed=true','--restart','unless-stopped','--memory','1g','--memory-swap','1g','--cpus','0.75','--pids-limit','512','--shm-size','256m','--log-opt','max-size=10m','--log-opt','max-file=3','--env-file',str(directory/'.env'),'-v',str(directory/'sessions')+':/app/.sessions','-v',str(directory/'media')+':/app/.media',IMAGE)
+        command('docker','run','-d','--name',name,'--label','deyoni.managed=true','--restart','unless-stopped','--memory','1g','--memory-swap','1g','--cpus','0.75','--pids-limit','512','--shm-size','256m','--log-opt','max-size=10m','--log-opt','max-file=3','--env-file',str(directory/'.env'),'-v',str(directory/c.get('sessionFolder','sessions'))+':/app/.sessions','-v',str(directory/'media')+':/app/.media',IMAGE)
     elif not info['State']['Running']:command('docker','start',name)
     for _ in range(20):
         try:
