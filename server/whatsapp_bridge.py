@@ -37,7 +37,7 @@ def state(tenant):
     if c is None:return {'status':'STOPPED','phone':None}
     try:
         info=upstream(tenant,'/api/sessions/default')
-        return {'status':info.get('status','STOPPED'),'phone':(info.get('me') or {}).get('id','').split('@')[0] or None}
+        return {'status':info.get('status','STOPPED'),'phone':(info.get('me') or {}).get('id','').split('@')[0].split(':')[0] or None}
     except urllib.error.HTTPError as error:
         if error.code==404:return {'status':'STOPPED','phone':None}
         raise
@@ -67,6 +67,8 @@ def provision(tenant,number):
         except urllib.error.HTTPError as error:
             if error.code not in (409,422):raise
             upstream(tenant,'/api/sessions/default/start','POST',{})
+    elif status['status']=='FAILED':
+        upstream(tenant,'/api/sessions/default/restart','POST',{})
     return state(tenant)
 def handle(tenant,operation,data):
     directory,c=config(tenant)

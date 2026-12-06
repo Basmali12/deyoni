@@ -4,6 +4,13 @@ from unittest.mock import patch
 os.environ['BRIDGE_SECRET']='test-only'
 spec=importlib.util.spec_from_file_location('bridge','server/whatsapp_bridge.py');bridge=importlib.util.module_from_spec(spec);spec.loader.exec_module(bridge)
 class BridgeTests(unittest.TestCase):
+ def test_activation_recovers_failed_session_without_recreating_storage(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
+   with patch.object(bridge,'ROOT',root),patch.object(bridge,'inspect',return_value={'State':{'Running':True}}),patch.object(bridge,'state',side_effect=[{'status':'FAILED','phone':None},{'status':'STARTING','phone':None}]),patch.object(bridge,'upstream',return_value={}) as call,patch.object(bridge,'command') as command:
+    self.assertEqual(bridge.provision(tenant,'9647701234567')['status'],'STARTING')
+    call.assert_called_once_with(tenant,'/api/sessions/default/restart','POST',{})
+    command.assert_not_called()
  def test_duplicate_requests_are_not_resent(self):
   with tempfile.TemporaryDirectory(dir='tests') as tmp:
    root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
