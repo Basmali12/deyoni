@@ -2,7 +2,7 @@
 // Inventory rules shared by the interface and its verification checks.
 const InventoryData = {
   number(value){const text=String(value).trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632)).replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776)).replace(/٫/g,'.');return text===''?NaN:Number(text);},
-  photo(product){return this.image(product.imageData)||this.url(product.imageUrl);},
+  photo(product){return (typeof window!=='undefined'&&window.Cloud?.enabled?Cloud.photo(product):'')||this.image(product.imageData)||this.url(product.imageUrl);},
   url(value){if(!value)return '';if(typeof value!=='string'||!/^https:\/\/[a-z0-9-]+\.convex\.cloud\/api\/storage\/[a-zA-Z0-9_-]+$/.test(value))throw Error('رابط صورة غير صالح.');return value;},
   image(value){if(value===undefined||value===null||value==='')return '';if(typeof value!=='string'||value.length>170000||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value))throw Error('صورة المنتج غير صالحة أو حجمها كبير.');return value;},
   product(input,products,categories,id){

@@ -1,0 +1,7 @@
+node_modules/
+.env*
+!.env.example
+*.private.json
+convex/_generated/
+__pycache__/
+*.pyc

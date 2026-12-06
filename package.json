@@ -1,9 +1,26 @@
 {
   "name": "deyoni-local-standalone",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "scripts": {
     "dev": "node server.cjs",
-    "start": "node server.cjs"
+    "start": "node server.cjs",
+    "build": "node build.cjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@convex-dev/auth": "2.1.0",
+    "convex": "1.51.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "convex-test": "^0.0.76",
+    "esbuild": "0.27.1",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
   }
 }

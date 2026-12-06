@@ -1,0 +1,1 @@
+{"compilerOptions":{"allowJs":true,"strict":true,"target":"ESNext","lib":["ES2023","dom"],"moduleResolution":"Bundler","module":"ESNext","skipLibCheck":true,"noEmit":true,"isolatedModules":true},"include":["./**/*"],"exclude":["./_generated"]}
