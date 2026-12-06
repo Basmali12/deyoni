@@ -10,6 +10,7 @@ declare const toast:(s:string)=>void;
 declare const render:()=>void;
 declare const BackupData:any;
 declare const WhatsAppSettings:any;
+declare const ReceiptSettings:any;
 declare const __CONVEX_URL__:string;
 const client=new ConvexReactClient(__CONVEX_URL__);
 let hooks:any,user:any=null,revision=-1,ready=false,signOutAction:any,drive:any={connected:false},uiDefaults:any={},unsubscribe:(()=>void)|undefined;
@@ -24,7 +25,7 @@ function Auth(){
   useEffect(()=>{
     let active=true;unsubscribe?.();ready=false;revision=-1;
     document.body.classList.toggle('cloud-locked',!isAuthenticated);
-    if(!isAuthenticated){user=null;images.clear();uploads.clear();WhatsAppSettings.reset();hooks.clear();return;}
+    if(!isAuthenticated){user=null;images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();hooks.clear();return;}
     document.body.classList.add('cloud-locked');
     (async()=>{try{user=await client.query(api.users.current,{});await client.mutation(api.store.initialize,{});const snapshot=await client.query(api.store.snapshot,{});if(!active)return;drive=await client.query(api.drive.status,{});installSnapshot(snapshot);const watch=client.watchQuery(api.store.snapshot,{});unsubscribe=watch.onUpdate(()=>{try{installSnapshot(watch.localQueryResult());}catch{toast('تعذّرت المزامنة. تحقق من اتصال الإنترنت.');}});setError('');document.body.classList.remove('cloud-locked');}catch(e){document.body.classList.add('cloud-locked');setError(message(e));}})();
     return()=>{active=false;unsubscribe?.();};
@@ -37,16 +38,18 @@ const Cloud={
   enabled:true,
   async start(options:any){hooks=options;uiDefaults=structuredClone(hooks.read().ui);document.body.classList.add('cloud-locked');const root=document.createElement('div');root.id='cloud-auth-root';document.body.append(root);createRoot(root).render(<ConvexAuthProvider client={client} storageNamespace={'deyoni:'+__CONVEX_URL__} api={{refreshSession:api.auth.refreshSession,signOut:api.auth.signOut,isAuthenticated:api.auth.isAuthenticated}}><Auth/></ConvexAuthProvider>);},
   saveUI(){return true;},
+  async receiptSettings(){if(!ready)throw Error('انتظر اكتمال المزامنة.');return client.query(api.receipts.settings,{});},
+  async setReceiptsEnabled(enabled:boolean){if(!ready)throw Error('انتظر اكتمال المزامنة.');return client.action(api.receipts.setEnabled,{enabled});},
   async whatsapp(operation:string,args:any){if(!ready)throw Error('سجّل الدخول وانتظر اكتمال المزامنة.');const calls={status:api.whatsapp.status,activate:api.whatsapp.activate,pair:api.whatsapp.pair,qr:api.whatsapp.qr,test:api.whatsapp.test};const fn=calls[operation as keyof typeof calls];if(!fn)throw Error('عملية غير متاحة.');return client.action(fn as any,args);},
   normalizePhone(value:string){let n=String(value).trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);if(!/^[1-9]\d{7,14}$/.test(n))throw Error('اكتب رقم هاتف صحيح ويا رمز الدولة، مثل +9647XXXXXXXXX.');return n;},
   photo(product:any){return product.imageStorageId?images.get(product.imageStorageId)||'':'';},
-  async commit(transform:any){
+  async commit(transform:any,options:any={}){
     if(!ready)throw Error('انتظر اكتمال تسجيل الدخول والمزامنة.');
     const snapshot=await client.query(api.store.snapshot,{});if(!snapshot||snapshot.revision!==revision){if(snapshot){revision=snapshot.revision;hooks.write(decorate(snapshot.data));}throw Error('تغيّرت الحسابات من جهاز ثاني. راجع البيانات وأعد العملية.');}
     const next=transform(decorate(snapshot.data));
     for(const p of next.products){if(p.imageData){const id=uploads.get(p.imageData);if(!id)throw Error('أعد رفع صورة المنتج حتى تنحفظ بدرايف.');p.imageStorageId=id;p.imageData='';}p.imageUrl='';}
     const sent=structuredClone(next);sent.ui={category:'الكل',search:''};sent.cart=[];sent.drafts={};
-    const updated=await client.mutation(api.store.save,{expectedRevision:revision,data:sent});revision=updated;hooks.write(next);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';
+    const updated=await client.mutation(api.store.save,{expectedRevision:revision,data:sent,restore:!!options.replace});revision=updated;hooks.write(next);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';
   },
   async compressWebP(file:File){
     if(!drive.connected)throw Error('اربط Google Drive من الإعدادات قبل رفع الصور.');

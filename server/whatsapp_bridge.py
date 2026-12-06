@@ -70,31 +70,52 @@ def provision(tenant,number):
     elif status['status']=='FAILED':
         upstream(tenant,'/api/sessions/default/restart','POST',{})
     return state(tenant)
+def send(tenant,data,receipt=False):
+    directory,c=config(tenant)
+    recipient=phone(data.get('recipient'));request_id=str(data.get('requestId',''))
+    if not 16<=len(request_id)<=80 or not all(x.isalnum() or x=='-' for x in request_id):raise ValueError('طلب إرسال غير صحيح.')
+    text=data.get('text','')
+    if not isinstance(text,str) or not text or len(text)>1000:raise ValueError('الرسالة غير صالحة.')
+    # Reconciliation must return the durable outcome even when the session is now offline.
+    if c and request_id in c.get('attempts',{}):return c['attempts'][request_id]
+    attempt_file=directory/'attempts'/(request_id+'.json')
+    if attempt_file.exists():return json.loads(attempt_file.read_text())
+    current=state(tenant)
+    expected=phone(data.get('senderPhone')) if receipt else (c or {}).get('phone')
+    if not c or current['status']!='WORKING' or current['phone']!=c['phone'] or current['phone']!=expected:
+        if receipt:return {'status':'WAITING','retryAfterMs':30000,'reason':'NOT_LINKED'}
+        raise ValueError('أكمل ربط نفس رقم المحل قبل التجربة.')
+    # One physical sender may be linked by more than one merchant. Its gap is shared.
+    with lock_for('sender:'+expected):
+        senders=ROOT/'_senders';senders.mkdir(mode=0o700,exist_ok=True)
+        rate_file=senders/(expected+'.json')
+        rate=json.loads(rate_file.read_text()) if rate_file.exists() else {}
+        remaining=180-(time.time()-max(rate.get('lastAttempt',0),c.get('lastAttempt',0)))
+        if remaining>0:
+            if receipt:return {'status':'WAITING','retryAfterMs':int(remaining*1000)+1000,'reason':'RATE_LIMIT'}
+            raise ValueError('انتظر ثلاث دقائق بين رسالتين من نفس الرقم.')
+        attempt_file.parent.mkdir(mode=0o700,exist_ok=True)
+        write_json(attempt_file,{'status':'UNKNOWN'})
+        c['lastAttempt']=time.time();write_json(directory/'config.json',c)
+        write_json(rate_file,{'lastAttempt':c['lastAttempt']})
+        try:
+            result=upstream(tenant,'/api/sendText','POST',{'session':'default','chatId':recipient+'@c.us','text':text})
+            outcome={'status':'ACCEPTED','messageId':str(result.get('id') or (result.get('key') or {}).get('id') or '')}
+        except Exception:
+            # An interrupted provider response is never automatically sent again.
+            outcome={'status':'UNKNOWN'}
+        write_json(attempt_file,outcome);return outcome
+
 def handle(tenant,operation,data):
     directory,c=config(tenant)
     if operation=='status':return state(tenant)
     if operation=='activate':return provision(tenant,phone(data.get('phone')))
+    if operation in ('test','receipt'):return send(tenant,data,operation=='receipt')
     current=state(tenant)
     if operation in ('pair','qr'):
         if current['status']!='SCAN_QR_CODE':return current
         if operation=='pair':return upstream(tenant,'/api/default/auth/request-code','POST',{'phoneNumber':phone(data.get('phone'))})
         return {'qr':'data:image/png;base64,'+base64.b64encode(upstream(tenant,'/api/default/auth/qr?format=image',image=True)).decode()}
-    if operation=='test':
-        if current['status']!='WORKING' or current['phone']!=c['phone']:raise ValueError('أكمل ربط نفس رقم المحل قبل التجربة.')
-        recipient=phone(data.get('recipient'));request_id=str(data.get('requestId',''))
-        if not 16<=len(request_id)<=80 or not all(x.isalnum() or x=='-' for x in request_id):raise ValueError('طلب تجربة غير صحيح.')
-        if request_id in c['attempts']:return c['attempts'][request_id]
-        if time.time()-c.get('lastAttempt',0)<180:raise ValueError('انتظر ثلاث دقائق بين رسالتين من نفس الرقم.')
-        text=data.get('text','')
-        if not isinstance(text,str) or not text or len(text)>500:raise ValueError('رسالة التجربة غير صالحة.')
-        c['lastAttempt']=time.time();c['attempts'][request_id]={'status':'UNKNOWN'};write_json(directory/'config.json',c)
-        try:
-            result=upstream(tenant,'/api/sendText','POST',{'session':'default','chatId':recipient+'@c.us','text':text})
-            outcome={'status':'ACCEPTED','messageId':str(result.get('id',''))}
-        except Exception:
-            # An interrupted response must never trigger an automatic duplicate send.
-            outcome={'status':'UNKNOWN'}
-        c['attempts'][request_id]=outcome;write_json(directory/'config.json',c);return outcome
     raise ValueError('عملية غير متاحة.')
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):

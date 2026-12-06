@@ -1,10 +1,11 @@
 import { mutation,query } from './_generated/server';
-import { getAuthUserId } from '@convex-dev/auth/server';
 import { v,ConvexError } from 'convex/values';
 import { BackupData,Ledger } from './domain.js';
+import {owner} from './identity';
+import {enqueuePayment,cancelMissingPayments} from './receipts';
+export {owner} from './identity';
 
 const kinds=['categories','products','customers','transactions'] as const;
-export async function owner(ctx:any){const id=await getAuthUserId(ctx);if(!id)throw new ConvexError('سجّل الدخول أولاً.');return id;}
 export const snapshot=query({args:{},handler:async(ctx)=>{
   const user=await owner(ctx);
   const store=await ctx.db.query('stores').withIndex('by_owner',q=>q.eq('owner',user)).unique();
@@ -17,7 +18,7 @@ export const initialize=mutation({args:{},handler:async(ctx)=>{
   const user=await owner(ctx);const existing=await ctx.db.query('stores').withIndex('by_owner',q=>q.eq('owner',user)).unique();
   if(!existing)await ctx.db.insert('stores',{owner:user,revision:0,settings:{name:'متجري',currency:'IQD',currencySymbol:'د.ع',contact:''}});
 }});
-export const save=mutation({args:{expectedRevision:v.number(),data:v.any()},handler:async(ctx,args)=>{
+export const save=mutation({args:{expectedRevision:v.number(),data:v.any(),restore:v.optional(v.boolean())},handler:async(ctx,args)=>{
   const user=await owner(ctx);const store=await ctx.db.query('stores').withIndex('by_owner',q=>q.eq('owner',user)).unique();
   if(!store||store.revision!==args.expectedRevision)throw new ConvexError('تغيّرت البيانات من جهاز ثاني. حدّث الصفحة وراجع العملية قبل إعادة المحاولة.');
   const data=args.data;
@@ -28,16 +29,19 @@ export const save=mutation({args:{expectedRevision:v.number(),data:v.any()},hand
   }
   data.customers=Ledger.customerCodes(data.customers);
   BackupData.validate(data);
+  const newPayments:any[]=[];
   for(const kind of kinds){
     const old=await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',user).eq('kind',kind)).collect();
     const existing=new Map(old.map(r=>[r.recordId,r]));
     for(const [position,record] of data[kind].entries()){
       const previous=existing.get(record.id);existing.delete(record.id);
       if(previous){if(previous.position!==position||JSON.stringify(previous.data)!==JSON.stringify(record))await ctx.db.patch('records',previous._id,{data:record,position});}
-      else await ctx.db.insert('records',{owner:user,kind,recordId:record.id,data:record,position});
+      else {await ctx.db.insert('records',{owner:user,kind,recordId:record.id,data:record,position});if(kind==='transactions'&&record.type==='debt_payment'&&!args.restore)newPayments.push(record);}
     }
     for(const record of existing.values())await ctx.db.delete('records',record._id);
   }
   await ctx.db.patch('stores',store._id,{settings:data.store,accountingEpoch:data.accountingEpoch??0,revision:store.revision+1});
+  await cancelMissingPayments(ctx,user,data);
+  for(const payment of newPayments)await enqueuePayment(ctx,user,data,payment);
   return store.revision+1;
 }});

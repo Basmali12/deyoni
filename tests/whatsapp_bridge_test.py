@@ -25,7 +25,23 @@ class BridgeTests(unittest.TestCase):
     data={'recipient':'9647801234567','requestId':'12345678-1234-1234','text':'Test'}
     self.assertEqual(bridge.handle(tenant,'test',data)['status'],'UNKNOWN');self.assertEqual(bridge.handle(tenant,'test',data)['status'],'UNKNOWN');self.assertEqual(call.call_count,1)
  def test_wrong_sender_cannot_send(self):
-  with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'WORKING','phone':'9647801234567'}),patch.object(bridge,'upstream') as call:
-   with self.assertRaisesRegex(ValueError,'نفس رقم'):bridge.handle('tenant','test',{})
+  with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567','attempts':{}})),patch.object(bridge,'state',return_value={'status':'WORKING','phone':'9647801234567'}),patch.object(bridge,'upstream') as call:
+   with self.assertRaisesRegex(ValueError,'نفس رقم'):bridge.handle('tenant','test',{'recipient':'9647801234567','requestId':'valid-request-id-123','text':'Test'})
    call.assert_not_called()
+ def test_receipt_idempotency_survives_session_going_offline(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   root=Path(tmp);d=root/'tenant';d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{'receipt-stable-id-123':{'status':'UNKNOWN'}}})
+   with patch.object(bridge,'ROOT',root),patch.object(bridge,'state') as state,patch.object(bridge,'upstream') as call:
+    result=bridge.handle('tenant','receipt',{'recipient':'9647801234567','senderPhone':'9647701234567','requestId':'receipt-stable-id-123','text':'Receipt'})
+    self.assertEqual(result['status'],'UNKNOWN');state.assert_not_called();call.assert_not_called()
+ def test_same_physical_sender_shares_gap_between_merchant_queues(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   root=Path(tmp)
+   for tenant in ['one','two']:
+    d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
+   with patch.object(bridge,'ROOT',root),patch.object(bridge,'state',return_value={'status':'WORKING','phone':'9647701234567'}),patch.object(bridge,'upstream',return_value={'id':'message-1'}) as call:
+    data={'recipient':'9647801234567','senderPhone':'9647701234567','requestId':'receipt-first-12345','text':'Receipt'}
+    self.assertEqual(bridge.handle('one','receipt',data)['status'],'ACCEPTED')
+    result=bridge.handle('two','receipt',{**data,'requestId':'receipt-second-12345'})
+    self.assertEqual(result['status'],'WAITING');self.assertGreater(result['retryAfterMs'],170000);self.assertEqual(call.call_count,1)
 if __name__=='__main__':unittest.main()
