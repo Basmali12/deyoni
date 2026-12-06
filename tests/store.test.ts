@@ -18,7 +18,7 @@ async function merchant(t:any,name:string){
   const client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});return {client,id};
 }
 describe('Merchant data isolation',()=>{
-  it('rejects anonymous access',async()=>{const t=setup();await expect(t.query(api.store.snapshot,{})).rejects.toThrow('سجّل الدخول');});
+  it('rejects anonymous access',async()=>{const t=setup();await expect(t.query(api.store.snapshot,{})).rejects.toThrow('ادخل لحسابك');});
   it('keeps stores separate and rejects stale writes atomically',async()=>{
     const t=setup(),a=await merchant(t,'Ali'),b=await merchant(t,'B');
     const s=await a.client.query(api.store.snapshot,{});s!.data.store.name='محل علي';s!.data.categories=[{id:'category',name:'مواد'}];
@@ -30,7 +30,7 @@ describe('Merchant data isolation',()=>{
   it('rejects another merchant image reference',async()=>{
     const t=setup(),a=await merchant(t,'A'),b=await merchant(t,'B');await t.run((ctx:any)=>ctx.db.insert('productImages',{owner:a.id,fileId:'private-image',mimeType:'image/webp'}));
     const s=await b.client.query(api.store.snapshot,{});s!.data.products=[{id:'p',name:'منتج',cost:1,price:2,quantity:1,barcode:'',categoryId:'',imageData:'',imageStorageId:'private-image'}];
-    await expect(b.client.mutation(api.store.save,{expectedRevision:0,data:s!.data})).rejects.toThrow('الصورة لا تخص حسابك');
+    await expect(b.client.mutation(api.store.save,{expectedRevision:0,data:s!.data})).rejects.toThrow('الصورة مو تابعة لحسابك');
   });
   it('consumes Drive OAuth state once and rejects expired states',async()=>{
     const t=setup(),a=await merchant(t,'A');await t.mutation(internal.drive.putFlow,{user:a.id,stateHash:'one',verifier:'secret',redirect:'http://127.0.0.1:5196/'});

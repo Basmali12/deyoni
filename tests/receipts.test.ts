@@ -68,7 +68,7 @@ describe('Automatic settlement receipts',()=>{
   const t=setup(),a=await merchant(t);await payment(a);const first=await claim(t,a);
   await t.mutation(internal.receipts.finish,{id:first._id,status:'WAITING',retryAfterMs:30000,reason:'NOT_LINKED'});
   expect((await a.client.query(api.receipts.settings,{})).recent[0].status).toBe('PENDING');
-  await expect(t.query(api.receipts.settings,{})).rejects.toThrow('سجّل الدخول');
+  await expect(t.query(api.receipts.settings,{})).rejects.toThrow('ادخل لحسابك');
  });
  it('dispatches the saved receipt through the bridge using a stable id across interrupted calls',async()=>{
   const t=setup(),a=await merchant(t);await payment(a);
@@ -89,4 +89,39 @@ describe('Automatic settlement receipts',()=>{
   const c=await t.run((ctx:any)=>ctx.db.query('whatsapp').withIndex('by_owner',(q:any)=>q.eq('owner',a.id)).unique());vi.setSystemTime(c.wakeAt+10);expect(await claim(t,a)).toBeNull();
   expect((await a.client.query(api.receipts.settings,{})).recent[0].status).toBe('UNKNOWN');
  });
+});
+
+it('enables receipts at first successful link and preserves a later merchant opt-out',async()=>{
+ const t=setup();const user=await t.run(ctx=>ctx.db.insert('users',{name:'New merchant'}));
+ await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
+ let c=await t.run(ctx=>ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',user)).unique());expect(c.enabled).toBe(true);expect(c.phone).toBe('9647701234567');
+ await t.mutation(internal.receipts.configure,{user,enabled:false});await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
+ c=await t.run(ctx=>ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',user)).unique());expect(c.enabled).toBe(false);
+});
+it('does not silently record a payment without a valid receipt recipient when automatic receipts are on',async()=>{
+ const t=setup(),a=await merchant(t);const snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.customers[0].phone='';
+ const data=Ledger.payment(snapshot.data,{customerId:'customer',amount:100,notes:'',id:'missing-phone',at:new Date().toISOString()});
+ await expect(a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data})).rejects.toThrow('ضيف رقم واتساب');
+ expect((await a.client.query(api.store.snapshot,{})).data.transactions.some((x:any)=>x.id==='missing-phone')).toBe(false);expect((await a.client.query(api.receipts.settings,{})).recent).toHaveLength(0);
+});
+
+it('limits each recipient to two attempts, defers the third for 24 hours, and keeps other numbers moving',async()=>{
+ const t=setup(),a=await merchant(t);await payment(a,'one');await payment(a,'two');await payment(a,'three');
+ let first=await claim(t,a);await t.mutation(internal.receipts.finish,{id:first._id,status:'ACCEPTED'});vi.setSystemTime(Date.now()+180001);
+ const second=await claim(t,a);await t.mutation(internal.receipts.finish,{id:second._id,status:'ACCEPTED'});vi.setSystemTime(Date.now()+180001);const blockedAt=Date.now();
+ expect(await claim(t,a)).toBeNull();let rows=(await a.client.query(api.receipts.settings,{})).recent;const third=rows.find((r:any)=>r.paymentId==='three');expect(third.reason).toBe('RECIPIENT_LIMIT');expect(third.notBefore).toBe(blockedAt+86400000);
+ let snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.customers[0].phone='9647809999999';await a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});await payment(a,'other-number');const other=await claim(t,a);expect(other.recipient).toBe('9647809999999');await t.mutation(internal.receipts.finish,{id:other._id,status:'ACCEPTED'});
+ expect((await a.client.query(api.store.snapshot,{})).data.transactions.filter((x:any)=>x.type==='debt_payment')).toHaveLength(4);
+ vi.setSystemTime(blockedAt+86400001);const resumed=await claim(t,a);expect(resumed.paymentId).toBe('three');
+});
+it('reconciling the same send uses one attempt and a confirmed not-linked result releases it',async()=>{
+ const t=setup(),a=await merchant(t);await payment(a);const first=await claim(t,a);vi.setSystemTime(Date.now()+90001);expect((await claim(t,a))._id).toBe(first._id);
+ let quota=await t.run(ctx=>ctx.db.query('whatsappRecipientQuotas').first());expect(quota.slots).toHaveLength(1);
+ await t.mutation(internal.receipts.finish,{id:first._id,status:'WAITING',reason:'NOT_LINKED'});quota=await t.run(ctx=>ctx.db.query('whatsappRecipientQuotas').first());expect(quota.slots).toHaveLength(0);
+});
+
+it('keeps new receipts queued before first WhatsApp linking and binds them without recording the payment again',async()=>{
+ const t=setup(),a=await merchant(t);await t.run(async ctx=>{const config=await ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',a.id)).unique();await ctx.db.delete('whatsapp',config._id);});
+ await payment(a,'before-link');let settings=await a.client.query(api.receipts.settings,{});expect(settings.enabled).toBe(true);expect(settings.ready).toBe(false);expect(settings.recent[0].status).toBe('PENDING');
+ await t.mutation(internal.receipts.enableAfterLink,{user:a.id,phone:'9647701234567'});settings=await a.client.query(api.receipts.settings,{});expect(settings.ready).toBe(true);expect((await claim(t,a)).senderPhone).toBe('9647701234567');expect((await a.client.query(api.store.snapshot,{})).data.transactions.filter((r:any)=>r.type==='debt_payment')).toHaveLength(1);
 });

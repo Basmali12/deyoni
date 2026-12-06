@@ -1,12 +1,13 @@
 {
   "name": "deyoni-local-standalone",
-  "version": "1.8.0",
+  "version": "1.12.0",
   "private": true,
   "scripts": {
     "dev": "node server.cjs",
     "start": "node server.cjs",
     "build": "node build.cjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:preview": "node build.cjs --preview"
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",

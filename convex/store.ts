@@ -3,6 +3,7 @@ import { v,ConvexError } from 'convex/values';
 import { BackupData,Ledger } from './domain.js';
 import {owner} from './identity';
 import {enqueuePayment,cancelMissingPayments} from './receipts';
+import {syncAccess} from './customerPortal';
 export {owner} from './identity';
 
 const kinds=['categories','products','customers','transactions'] as const;
@@ -23,8 +24,8 @@ export const save=mutation({args:{expectedRevision:v.number(),data:v.any(),resto
   if(!store||store.revision!==args.expectedRevision)throw new ConvexError('تغيّرت البيانات من جهاز ثاني. حدّث الصفحة وراجع العملية قبل إعادة المحاولة.');
   const data=args.data;
   for(const product of data.products??[]){
-    if(product.imageData)throw new ConvexError('صور المنتجات تُحفظ في Google Drive فقط.');
-    if(product.imageStorageId){const image=await ctx.db.query('productImages').withIndex('by_owner_file',q=>q.eq('owner',user).eq('fileId',product.imageStorageId)).unique();if(!image)throw new ConvexError('الصورة لا تخص حسابك.');}
+    if(product.imageData)throw new ConvexError('صور المنتجات تنحفظ بـ Google Drive فقط.');
+    if(product.imageStorageId){const image=await ctx.db.query('productImages').withIndex('by_owner_file',q=>q.eq('owner',user).eq('fileId',product.imageStorageId)).unique();if(!image)throw new ConvexError('الصورة مو تابعة لحسابك.');}
     product.imageUrl='';
   }
   data.customers=Ledger.customerCodes(data.customers);
@@ -43,5 +44,6 @@ export const save=mutation({args:{expectedRevision:v.number(),data:v.any(),resto
   await ctx.db.patch('stores',store._id,{settings:data.store,accountingEpoch:data.accountingEpoch??0,revision:store.revision+1});
   await cancelMissingPayments(ctx,user,data);
   for(const payment of newPayments)await enqueuePayment(ctx,user,data,payment);
+  await syncAccess(ctx,user,data.customers);
   return store.revision+1;
 }});
