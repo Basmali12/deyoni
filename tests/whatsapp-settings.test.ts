@@ -24,3 +24,17 @@ it('waits for fresh QR after an expired session restarts',async()=>{
  await context.subject.requestQr();await context.subject.refresh();await context.subject.refresh();
  expect(call.mock.calls.map(x=>x[0])).toEqual(['qr','status','qr','status','qr']);
 });
+
+it('uses phone code first and clears it on provider failure without inventing an expiry',async()=>{
+ let failed=false;const delays:number[]=[];
+ const call=vi.fn(async(operation:string)=>operation==='pair'?{code:'ABCD-EFGH'}:{status:failed?'FAILED':'SCAN_QR_CODE'});
+ const cloud={enabled:true,whatsapp:call};
+ const context=vm.createContext({Cloud:cloud,window:{Cloud:cloud},head:()=>'',icon:()=>'',escapeHtml:String,state:{customers:[]},location:{hash:'#settings'},document:{querySelector:()=>null},setTimeout:(_fn:any,delay:number)=>{delays.push(delay);return delays.length;},clearTimeout(){}});
+ const source=readFileSync('whatsapp-settings.js','utf8').replace('return {render:renderCard','return {activate,render:renderCard');
+ vm.runInContext(source+'\nthis.subject=WhatsAppSettings;',context);
+ await context.subject.activate();
+ const html=context.subject.render();
+ expect(html).toContain('ABCD-EFGH');expect(html).toContain('من نفس الموبايل');expect(html).toContain('حسب واتساب');expect(html).toContain('انسخ الكود');expect(html).toContain('ما ضبط الكود؟ استخدم QR');
+ expect(call.mock.calls.map(x=>x[0])).toEqual(['activate','pair']);expect(delays.every(x=>x===5000)).toBe(true);
+ failed=true;await context.subject.refresh();expect(context.subject.render()).not.toContain('ABCD-EFGH');
+});
