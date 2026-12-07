@@ -47,6 +47,14 @@ class BridgeTests(unittest.TestCase):
    with patch.object(bridge,'ROOT',root),patch.object(bridge,'inspect',return_value={'State':{'Running':True}}),patch.object(bridge,'state',side_effect=[{'status':'FAILED','phone':None},{'status':'STARTING','phone':None}]),patch.object(bridge,'upstream',return_value={}) as call:
     bridge.provision('tenant','9647701234567');call.assert_called_once_with('tenant','/api/sessions/default/restart','POST',{})
    self.assertEqual(json.loads(auth.read_text()),original);self.assertFalse((d/'pending-pair-backups').exists())
+ def test_completed_pair_is_protected_even_if_registered_flag_is_false(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   root=Path(tmp);d=root/'tenant';auth=d/'sessions/noweb/default/creds.json';auth.parent.mkdir(parents=True)
+   original={'registered':False,'me':{'id':'9647701234567@s.whatsapp.net'},'pairingCode':'OLD-CODE','account':{'details':'keep'},'signalIdentities':[{'identifier':'keep'}]}
+   bridge.write_json(auth,original);bridge.write_json(d/'config.json',{'phone':'9647701234567','attempts':{}})
+   with patch.object(bridge,'ROOT',root):
+    self.assertIsNone(bridge.pending_pair('tenant'));bridge.recover_pending_pair('tenant')
+   self.assertEqual(json.loads(auth.read_text()),original);self.assertFalse((d/'pending-pair-backups').exists())
  def test_duplicate_requests_are_not_resent(self):
   with tempfile.TemporaryDirectory(dir='tests') as tmp:
    root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
