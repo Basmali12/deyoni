@@ -7,5 +7,5 @@ export async function displayPurchase(data:any,registration:ServiceWorkerRegistr
  if(!response.ok)return;const details=await response.json();if(!details||typeof details.title!=='string'||typeof details.body!=='string'||typeof details.transactionId!=='string')return;
  if((await binding(data.shop))?.token!==current.token||!await claimDisplay(data.shop+':'+data.eventId+':'+data.deviceId))return;
  const url=new URL('customer.html',registration.scope);url.searchParams.set('shop',data.shop);url.searchParams.set('purchase',details.transactionId);
- await registration.showNotification(details.title,{body:details.body,tag:'deyoni-purchase-'+data.eventId,icon:new URL('customer-icon-192.png',registration.scope).href,badge:new URL('customer-icon-192.png',registration.scope).href,data:{shop:data.shop,url:url.href}});
+ await registration.showNotification(details.title,{body:details.body,tag:'deyoni-purchase-'+data.eventId,icon:new URL('customer-icon-192.png?v=1.14.3',registration.scope).href,badge:new URL('customer-icon-192.png?v=1.14.3',registration.scope).href,data:{shop:data.shop,url:url.href}});
 }
