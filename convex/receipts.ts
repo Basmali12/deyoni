@@ -1,4 +1,4 @@
-import {query,mutation,action,internalMutation,internalAction} from './_generated/server';
+import {query,mutation,action,internalMutation,internalAction,internalQuery} from './_generated/server';
 import {v,ConvexError} from 'convex/values';
 import {internal} from './_generated/api';
 import {owner} from './identity';
@@ -18,8 +18,7 @@ async function wake(ctx:any,user:any,at:number){
   await ctx.scheduler.runAt(at,internal.receipts.dispatch,{user,token});
 }
 export async function enqueuePayment(ctx:any,user:any,data:any,payment:any){
-  let c=await config(ctx,user);if(c&&!c.enabled)return;
-  if(!c){const id=await ctx.db.insert('whatsapp',{owner:user,enabled:true});c=await ctx.db.get('whatsapp',id);}
+  const c=await config(ctx,user);if(!c?.enabled)return;
   if(await ctx.db.query('whatsappReceipts').withIndex('by_owner_payment',(q:any)=>q.eq('owner',user).eq('paymentId',payment.id)).unique())return;
   const customer=data.customers.find((x:any)=>x.id===payment.customerId),recipient=phone(customer?.phone);
   if(!recipient)throw new ConvexError('ضيف رقم واتساب صحيح للزبون قبل تثبيت التسديد حتى يوصله الوصل.');
@@ -47,8 +46,7 @@ export const configure=internalMutation({args:{user:v.id('users'),enabled:v.bool
   else await ctx.db.insert('whatsapp',{owner:a.user,enabled:a.enabled,...(a.phone?{phone:a.phone}:{})});
   if(a.enabled){if(a.phone)await bindWaiting(ctx,a.user,a.phone);await wake(ctx,a.user,Date.now());}
 }});
-// A newly linked merchant starts automatic receipts without a second activation step.
-// An existing explicit opt-out is preserved.
+// Registration allocates no WhatsApp resources. Linking binds only explicitly enabled receipt settings.
 async function bindWaiting(ctx:any,user:any,number:string){
  const rows=await ctx.db.query('whatsappReceipts').withIndex('by_owner_sender_status',(q:any)=>q.eq('owner',user).eq('senderPhone','').eq('status','PENDING')).take(50);
  for(const row of rows)await ctx.db.patch('whatsappReceipts',row._id,{senderPhone:number});
@@ -58,12 +56,12 @@ export const bindWaitingBatch=internalMutation({args:{user:v.id('users'),phone:v
 export const enableAfterLink=internalMutation({args:{user:v.id('users'),phone:v.string()},handler:async(ctx,a)=>{
  const number=phone(a.phone);if(!number)throw new ConvexError('رقم واتساب المحل مو صحيح.');
  const c=await config(ctx,a.user);if(c){if(c.enabled&&c.phone!==number){await ctx.db.patch('whatsapp',c._id,{phone:number});await bindWaiting(ctx,a.user,number);await wake(ctx,a.user,Date.now());}return;}
- await ctx.db.insert('whatsapp',{owner:a.user,phone:number,enabled:true});await bindWaiting(ctx,a.user,number);await wake(ctx,a.user,Date.now());
+ // Linking cannot opt a merchant into receipts; the merchant enables the feature explicitly.
 }});
+export const activationEnabled=internalQuery({args:{user:v.id('users')},handler:async(ctx,a)=>!!(await config(ctx,a.user))?.enabled});
 export const setEnabled=action({args:{enabled:v.boolean()},handler:async(ctx,{enabled}):Promise<void>=>{
-  const user=await owner(ctx);let number:string|undefined;
-  if(enabled){const r=await callBridge(user,'status',{});if(r.status!=='WORKING'||!phone(r.phone))throw new ConvexError('أكمل ربط واتساب المحل قبل تفعيل الوصولات.');number=phone(r.phone)!;}
-  await ctx.runMutation(internal.receipts.configure,{user,enabled,...(number?{phone:number}:{})});
+  const user=await owner(ctx);
+  await ctx.runMutation(internal.receipts.configure,{user,enabled});
 }});
 async function callBridge(user:any,operation:string,data:any):Promise<any>{
   const base=process.env.WHATSAPP_BRIDGE_URL?.trim(),secret=process.env.WHATSAPP_BRIDGE_SECRET?.trim();

@@ -7,6 +7,7 @@ export function normalizePhone(value:string){let n=value.trim().replace(/[٠-٩]
 async function bridge(ctx:any,operation:string,data:any={}):Promise<any>{
   const merchant=await owner(ctx),base=process.env.WHATSAPP_BRIDGE_URL?.trim(),secret=process.env.WHATSAPP_BRIDGE_SECRET?.trim();
   if(!base||!secret)throw new ConvexError('خدمة واتساب غير مهيأة لهذا الإصدار بعد.');
+  if(['activate','pair','qr'].includes(operation)&&!await ctx.runQuery(internal.receipts.activationEnabled,{user:merchant}))throw new ConvexError('فعّل إرسال الوصولات التلقائية بالأول، وبعدين اربط واتساب محلك.');
   let r:Response;try{r=await fetch(base+'/'+operation,{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({...data,merchant}),signal:AbortSignal.timeout(55000)});}catch{throw new ConvexError('انقطع الاتصال بخدمة واتساب. لا تعيد الإرسال إذا كانت نتيجة التجربة مو معروفة.');}
   const result=await r.json();if(!r.ok)throw new ConvexError(result.error||'ما گدرنا نتصل بواتساب.');
   if(result.status==='WORKING'&&result.phone)await ctx.runMutation(internal.receipts.enableAfterLink,{user:merchant,phone:normalizePhone(result.phone)});

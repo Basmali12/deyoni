@@ -10,3 +10,10 @@ it('waits for merchant synchronization before loading receipt settings on a dire
  context.subject.bind();await Promise.resolve();await Promise.resolve();expect(query).not.toHaveBeenCalled();
  ready=true;card.dataset={};context.subject.bind();await Promise.resolve();await Promise.resolve();expect(query).toHaveBeenCalledTimes(1);
 });
+
+it('allows enabling receipts before a WhatsApp session exists',async()=>{
+ const card:any={dataset:{},querySelectorAll:()=>[],outerHTML:''};
+ const context=vm.createContext({Cloud:{isReady:()=>true,receiptSettings:async()=>({enabled:false,ready:false,recent:[]})},Date,Promise,location:{hash:'#settings'},document:{querySelector:()=>card},setTimeout:()=>1,clearTimeout(){},head:()=>'',icon:()=>'',escapeHtml:String,refreshIcons(){}});
+ vm.runInContext(readFileSync('receipt-settings.js','utf8')+'\nthis.subject=ReceiptSettings;',context);
+ await context.subject.refresh();expect(context.subject.render()).toMatch(/data-receipts="toggle"\s*>تفعيل الوصولات التلقائية/);
+});

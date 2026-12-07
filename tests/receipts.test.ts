@@ -91,9 +91,11 @@ describe('Automatic settlement receipts',()=>{
  });
 });
 
-it('enables receipts at first successful link and preserves a later merchant opt-out',async()=>{
+it('requires explicit receipt opt-in before binding and preserves merchant opt-out',async()=>{
  const t=setup();const user=await t.run(ctx=>ctx.db.insert('users',{name:'New merchant'}));
  await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
+ expect(await t.run(ctx=>ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',user)).unique())).toBeNull();
+ await t.mutation(internal.receipts.configure,{user,enabled:true});await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
  let c=await t.run(ctx=>ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',user)).unique());expect(c.enabled).toBe(true);expect(c.phone).toBe('9647701234567');
  await t.mutation(internal.receipts.configure,{user,enabled:false});await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
  c=await t.run(ctx=>ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',user)).unique());expect(c.enabled).toBe(false);
@@ -122,6 +124,30 @@ it('reconciling the same send uses one attempt and a confirmed not-linked result
 
 it('keeps new receipts queued before first WhatsApp linking and binds them without recording the payment again',async()=>{
  const t=setup(),a=await merchant(t);await t.run(async ctx=>{const config=await ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',a.id)).unique();await ctx.db.delete('whatsapp',config._id);});
- await payment(a,'before-link');let settings=await a.client.query(api.receipts.settings,{});expect(settings.enabled).toBe(true);expect(settings.ready).toBe(false);expect(settings.recent[0].status).toBe('PENDING');
+ await a.client.action(api.receipts.setEnabled,{enabled:true});await payment(a,'before-link');let settings=await a.client.query(api.receipts.settings,{});expect(settings.enabled).toBe(true);expect(settings.ready).toBe(false);expect(settings.recent[0].status).toBe('PENDING');
  await t.mutation(internal.receipts.enableAfterLink,{user:a.id,phone:'9647701234567'});settings=await a.client.query(api.receipts.settings,{});expect(settings.ready).toBe(true);expect((await claim(t,a)).senderPhone).toBe('9647701234567');expect((await a.client.query(api.store.snapshot,{})).data.transactions.filter((r:any)=>r.type==='debt_payment')).toHaveLength(1);
+});
+
+it('keeps merchant registration open and blocks session creation until explicit opt-in',async()=>{
+ const t=setup(),fetchSpy=vi.fn();let opted:any;vi.stubGlobal('fetch',fetchSpy);vi.stubEnv('WHATSAPP_BRIDGE_URL','https://bridge.example.test');vi.stubEnv('WHATSAPP_BRIDGE_SECRET','test');
+ for(let i=0;i<15;i++){
+  const id=await t.run(ctx=>ctx.db.insert('users',{name:'Signup '+i}));const session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:id});const client=t.withIdentity({subject:session});
+  await client.mutation(api.store.initialize,{});expect(await client.query(api.store.snapshot,{})).not.toBeNull();
+  if(i===0){opted=client;
+   await expect(client.action(api.whatsapp.activate,{phone:'07701234567'})).rejects.toThrow('فعّل إرسال الوصولات');
+   await expect(client.action(api.whatsapp.qr,{})).rejects.toThrow('فعّل إرسال الوصولات');
+   expect(fetchSpy).not.toHaveBeenCalled();
+   await client.action(api.receipts.setEnabled,{enabled:true});expect(fetchSpy).not.toHaveBeenCalled();
+   expect((await client.query(api.receipts.settings,{})).enabled).toBe(true);
+  }
+ }
+ expect(await t.run(ctx=>ctx.db.query('stores').collect())).toHaveLength(15);
+ expect(await t.run(ctx=>ctx.db.query('whatsapp').collect())).toHaveLength(1);expect(fetchSpy).not.toHaveBeenCalled();
+ fetchSpy.mockResolvedValue(new Response(JSON.stringify({status:'STARTING'}),{status:200}));await opted.action(api.whatsapp.activate,{phone:'07701234567'});expect(fetchSpy).toHaveBeenCalledTimes(1);expect(JSON.parse(fetchSpy.mock.calls[0][1].body).phone).toBe('9647701234567');
+});
+it('records a payment without requiring WhatsApp opt-in or creating a WhatsApp queue',async()=>{
+ const t=setup(),a=await merchant(t);await t.run(async ctx=>{const c=await ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',a.id)).unique();await ctx.db.delete('whatsapp',c._id);});
+ const snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.customers[0].phone='';await a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});await payment(a,'without-whatsapp');
+ const config=await a.client.query(api.receipts.settings,{});expect(config.enabled).toBe(false);expect(config.recent).toEqual([]);
+ expect((await a.client.query(api.store.snapshot,{})).data.transactions.some((x:any)=>x.id==='without-whatsapp')).toBe(true);
 });
