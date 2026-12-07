@@ -3,7 +3,7 @@ const CustomerPortal=(()=>{
  let settings=null,requests={page:[],isDone:true,continueCursor:'',hasPending:false},cursor=null,stop=null,loading=false,version=0,reviewBusy=false,previousCount=null;
  const e=value=>escapeHtml(value),money=value=>new Intl.NumberFormat('ar-IQ',{maximumFractionDigits:0}).format(value)+' د.ع';
  const label={PENDING:'ينتظر التدقيق',APPROVED:'تم التسديد',REJECTED:'مرفوض'};
- function link(shop){const url=new URL('customer.html','https://basmali12.github.io/deyoni/');url.searchParams.set('shop',shop);return url.href;}
+ function link(shop){const url=new URL('customer/','https://basmali12.github.io/deyoni/');url.searchParams.set('shop',shop);return url.href;}
  const quotaUsed=q=>(q?.attemptsAt||[]).filter(at=>at>Date.now()-86400000).length;
  setInterval(()=>{if(Cloud.isReady()&&location.hash==='#settings/customer')updateRequests();},60000);
  function pager(){return `<div class="wa-actions">${cursor?'<button class="outline-button" data-portal="newest">عرض الأحدث</button>':''}${!requests.isDone?'<button class="outline-button" data-portal="older">عرض الأقدم</button>':''}</div><p class="note">نعرض ١٠ طلبات بالصفحة. الأقدم ينقري بس من تفتحه.</p>`;}

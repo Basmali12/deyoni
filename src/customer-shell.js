@@ -1,6 +1,6 @@
 // Only the public customer application shell is cached. Accounts, sessions, images and API responses are network-only.
 const CACHE='deyoni-customer-shell-v1';
-const names=['assets/banner-salawat.webp','assets/banner-dhikr.webp','assets/banner-developer.webp','payment-pdf.js','app-dialog.js','app-update.js','customer.html','customer.css','customer.bundle.js','app-icon-192.png','app-icon-512.png','app-icon.svg'];
+const names=['./','index.html','customer-icon-192.png','customer-icon-512.png','customer-icon.svg','assets/banner-salawat.webp','assets/banner-dhikr.webp','assets/banner-developer.webp','payment-pdf.js','app-dialog.js','app-update.js','customer.html','customer.css','customer.bundle.js','app-icon-192.png','app-icon-512.png','app-icon.svg'];
 self.addEventListener('install',event=>{self.skipWaiting();});
 self.addEventListener('activate',event=>{event.waitUntil(self.clients.claim());});
 self.addEventListener('fetch',event=>{

@@ -66,6 +66,7 @@ export const login=action({args:{shop:v.id('stores'),code:v.string()},handler:as
 }});
 export const logout=mutation({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{const {session}=await customerSession(ctx,a.shop,a.token);await revokeSession(ctx,session._id);await ctx.db.delete('customerSessions',session._id);}});
 export const sessionData=internalQuery({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>customerSession(ctx,a.shop,a.token)});
+export const sessionStatus=query({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{const s=await customerSession(ctx,a.shop,a.token);return {name:s.customer.name,expiresAt:s.session.expiresAt};}});
 export const account=query({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{
  const s=await customerSession(ctx,a.shop,a.token),rows=await ledger(ctx,s.store.owner),transactions=rows.map((r:any)=>r.data).filter((t:any)=>t.customerId===s.customer.id);
  const config=await paymentConfig(ctx,s.store.owner);
@@ -78,12 +79,13 @@ export const products=query({args:{shop:v.id('stores'),token:v.string()},handler
  const categories=await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',s.store.owner).eq('kind','categories')).collect();const names=new Map(categories.map(r=>[r.recordId,r.data.name]));
  return rows.sort((a,b)=>a.position-b.position).map(r=>({id:r.recordId,name:r.data.name,priceIqd:r.data.price,hasImage:!!r.data.imageStorageId,quantity:Math.max(0,Number(r.data.quantity)||0),categoryId:r.data.categoryId||'',category:names.get(r.data.categoryId)||'بدون تصنيف'}));
 }});
-export const productFile=internalQuery({args:{shop:v.id('stores'),token:v.string(),productId:v.string()},handler:async(ctx,a)=>{
+export const productFile=internalQuery({args:{shop:v.id('stores'),token:v.string(),productId:v.string(),expectedFileId:v.optional(v.string())},handler:async(ctx,a)=>{
  const s=await customerSession(ctx,a.shop,a.token);const product=await ctx.db.query('records').withIndex('by_owner_kind_id',q=>q.eq('owner',s.store.owner).eq('kind','products').eq('recordId',a.productId)).unique();
+ if(a.expectedFileId&&product?.data.imageStorageId!==a.expectedFileId)throw new ConvexError('تغيّرت صورة المنتج. حدّث المنتجات.');
  if(!product?.data.imageStorageId)throw new ConvexError('الصورة مو متوفرة.');
  const owned=await ctx.db.query('productImages').withIndex('by_owner_file',q=>q.eq('owner',s.store.owner).eq('fileId',product.data.imageStorageId)).first();if(!owned)throw new ConvexError('الصورة مو متوفرة.');return {owner:s.store.owner,fileId:owned.fileId};
 }});
-export const productImage=action({args:{shop:v.id('stores'),token:v.string(),productId:v.string()},handler:async(ctx,a):Promise<string>=>{
+export const productImage=action({args:{shop:v.id('stores'),token:v.string(),productId:v.string(),expectedFileId:v.optional(v.string())},handler:async(ctx,a):Promise<string>=>{
  const p=await ctx.runQuery(internal.customerPortal.productFile,a);const {token}=await driveAccess(ctx,p.owner);
  const r=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(p.fileId)+'?alt=media',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(20000)});if(!r.ok)throw new ConvexError('ما گدرنا نحمّل صورة المنتج.');
  const bytes=new Uint8Array(await r.arrayBuffer());if(bytes.length>165000)throw new ConvexError('الصورة كبيرة.');let text='';for(const b of bytes)text+=String.fromCharCode(b);return 'data:image/webp;base64,'+btoa(text);

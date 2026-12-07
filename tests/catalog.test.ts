@@ -1,0 +1,29 @@
+import {it,expect,vi,afterEach} from 'vitest';
+import {convexTest} from 'convex-test';
+import core from '@convex-dev/auth/test';
+import {mutationGeneric,componentsGeneric} from 'convex/server';
+import {v} from 'convex/values';
+import schema from '../convex/schema';
+import {api,internal} from '../convex/_generated/api';
+import {Ledger} from '../convex/domain.js';
+import {mockProofDrive} from './mock-proof-drive';
+const modules=import.meta.glob('../convex/**/*.{ts,js}');
+const image='data:image/webp;base64,UklGRjQAAABXRUJQVlA4ICgAAABwAQCdASoCAAIAAMASJaACdAGIQAD++adHn/+6ev/9p6//2nr+SgAA';
+let drive:any;
+function setup(){drive=mockProofDrive();vi.useFakeTimers();vi.stubEnv('CUSTOMER_CODE_KEY','01'.repeat(32));const t=convexTest(schema,modules);t.registerComponent('auth',core.schema,{...core.modules,'../component/testing.ts':async()=>({create:mutationGeneric({args:{userId:v.string()},handler:async(ctx,{userId})=>ctx.db.insert('sessions',{userId,component:'authGoogle'})})})});return t;}
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();vi.useRealTimers();});
+async function merchant(t:any,name='A'){
+ const user=await t.run((ctx:any)=>ctx.db.insert('users',{name,email:name+'@example.com'}));const session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:user});const client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});await t.mutation(internal.drive.putConnection,{user,refreshToken:'refresh-'+user,folderId:'folder-'+user});
+ const s=await client.query(api.store.snapshot,{});s.data.customers=[{id:'c1',name:'زبون '+name,phone:'07701234567',notes:''},{id:'c2',name:'زبون ثان',phone:'',notes:''}];
+ const data=Ledger.openingDebt(s.data,{id:'opening',customerId:'c1',amount:1000,debtDate:'2026-12-06',at:'2026-12-06T12:00:00Z',notes:'اختبار'});await client.mutation(api.store.save,{expectedRevision:0,data});
+ await client.mutation(api.customerPortal.saveSettings,{enabled:true,masterNumber:'5555444433331111',cardholderName:'تاجر تجربة',terms:'اختبار فقط. لا تحول أموالاً حقيقية.'});
+ const access=await client.action(api.customerPortal.merchantAccess,{customerId:'c1'});const login=await t.action(api.customerPortal.login,{shop:access.shop,code:access.code});return {user,client,access,session:{shop:access.shop,token:login.token}};
+}
+async function submit(t:any,a:any,id='request-1234567890',reference='TEST-ONE',amountIqd=250){return t.action(api.customerPortal.submitPayment,{...a.session,amountIqd,reference,clientId:id,image});}
+
+
+
+it('loads fifteen products per page and supports indexed category/search across later pages',async()=>{const t=setup(),a=await merchant(t);const snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.categories=[{id:'beans',name:'بقوليات'},{id:'other',name:'أخرى'}];snapshot.data.products=Array.from({length:21},(_,i)=>({id:'p'+i,name:i===20?'عدس أحمر':'منتج '+i,categoryId:i===20?'beans':'other',cost:100,price:200,quantity:i+1,barcode:'',imageData:''}));await a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});const meta=await t.query(api.catalog.version,a.session);const first=await t.query(api.catalog.page,{...a.session,version:meta.version,cursor:null,category:'*',search:''});expect(first.page).toHaveLength(15);expect(first.isDone).toBe(false);const last=await t.query(api.catalog.page,{...a.session,version:meta.version,cursor:first.continueCursor,category:'*',search:''});expect(last.page).toHaveLength(6);expect(new Set([...first.page,...last.page].map(p=>p.id)).size).toBe(21);expect(last.page.at(-1)?.quantity).toBe(21);const category=await t.query(api.catalog.page,{...a.session,version:meta.version,cursor:null,category:'beans',search:''});expect(category.page.map(p=>p.name)).toEqual(['عدس أحمر']);const search=await t.query(api.catalog.page,{...a.session,version:meta.version,cursor:null,category:'*',search:'عدس'});expect(search.page.map(p=>p.name)).toEqual(['عدس أحمر']);});
+it('invalidates cached catalog for stock/category changes, keeps version for customer edits and isolates sessions',async()=>{const t=setup(),a=await merchant(t),b=await merchant(t,'B');let snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.products=[{id:'p',name:'تمن',categoryId:'',cost:100,price:200,quantity:5,barcode:'',imageData:''}];await a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});const initial=await t.query(api.catalog.version,a.session);snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.customers[0].name='اسم جديد';await a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});expect((await t.query(api.catalog.version,a.session)).version).toBe(initial.version);snapshot=await a.client.query(api.store.snapshot,{});snapshot.data.products[0].quantity=4;await a.client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});expect((await t.query(api.catalog.version,a.session)).version).toBe(initial.version+1);await expect(t.query(api.catalog.page,{...a.session,version:initial.version,cursor:null,category:'*',search:''})).rejects.toThrow('CATALOG_CHANGED');await expect(t.query(api.catalog.version,{...a.session,shop:b.session.shop})).rejects.toThrow();});
+
+it('serves a separate customer installation scope and icon from the existing cashier repository',async()=>{const t=setup(),a=await merchant(t);const base='https://basmali12.github.io/deyoni/customer/';const response=await t.fetch('/customer/manifest?shop='+a.session.shop+'&base='+encodeURIComponent(base));expect(response.status).toBe(200);const manifest=await response.json();expect(manifest.scope).toBe(base);expect(manifest.start_url).toBe(base+'?shop='+a.session.shop);expect(manifest.id).toBe(manifest.start_url);expect(manifest.icons.every((i:any)=>i.src.includes('customer-icon-'))).toBe(true);});

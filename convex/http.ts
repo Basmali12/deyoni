@@ -11,9 +11,10 @@ http.route({path:'/push/resolve',method:'POST',handler:httpAction(async(ctx,requ
 })});
 http.route({path:'/customer/manifest',method:'GET',handler:httpAction(async(ctx,request)=>{
  const url=new URL(request.url),base=url.searchParams.get('base')||'',shop=url.searchParams.get('shop')||'';
- if(!['http://127.0.0.1:5196/','https://basmali12.github.io/deyoni/'].includes(base))return new Response('Invalid origin',{status:400});
+ if(!['http://127.0.0.1:5196/','https://basmali12.github.io/deyoni/','http://127.0.0.1:5196/customer/','https://basmali12.github.io/deyoni/customer/'].includes(base))return new Response('Invalid origin',{status:400});
  const info=await ctx.runQuery(api.customerPortal.shopInfo,{shop});if(!info)return new Response('Shop not found',{status:404});
- return new Response(JSON.stringify({id:base+'customer.html?shop='+shop,name:info.name+' — ديوني',short_name:info.name.slice(0,20),description:'حسابك ومنتجات المحل',lang:'ar',dir:'rtl',start_url:base+'customer.html?shop='+shop,scope:base,display:'standalone',theme_color:'#176b52',background_color:'#f5f8f5',icons:[{src:base+'app-icon-192.png',sizes:'192x192',type:'image/png'},{src:base+'app-icon-512.png',sizes:'512x512',type:'image/png',purpose:'any maskable'}]}),{headers:{'Content-Type':'application/manifest+json','Access-Control-Allow-Origin':'*','Cache-Control':'no-cache'}});
+ const app=base.endsWith('/customer/')?base:base+'customer/';
+ return new Response(JSON.stringify({id:app+'?shop='+shop,name:info.name+' — تطبيق الزبون',short_name:('زبون · '+info.name).slice(0,20),description:'حسابك ومنتجات المحل',lang:'ar',dir:'rtl',start_url:app+'?shop='+shop,scope:app,display:'standalone',theme_color:'#176b52',background_color:'#f5f8f5',icons:[{src:app+'customer-icon-192.png',sizes:'192x192',type:'image/png'},{src:app+'customer-icon-512.png',sizes:'512x512',type:'image/png',purpose:'any maskable'}]}),{headers:{'Content-Type':'application/manifest+json','Access-Control-Allow-Origin':'*','Cache-Control':'no-cache'}});
 })});
 http.route({path:'/drive/callback',method:'GET',handler:httpAction(async(ctx,request)=>{
   const u=new URL(request.url),state=u.searchParams.get('state');if(!state)return new Response('Invalid state',{status:400});
