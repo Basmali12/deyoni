@@ -45,6 +45,27 @@ def state(tenant):
     except urllib.error.HTTPError as error:
         if error.code==404:return {'status':'STOPPED','phone':None}
         raise
+def pending_pair(tenant):
+    directory,c=config(tenant)
+    if not c:return None
+    path=(directory/c.get('sessionFolder','sessions')/'noweb/default/creds.json').resolve()
+    if not path.is_relative_to(directory.resolve()):raise ValueError('مسار جلسة واتساب غير صالح.')
+    if not path.exists():return None
+    data=json.loads(path.read_text())
+    if data.get('registered') is False and data.get('me') and data.get('pairingCode') and not data.get('account'):
+        return path,data
+    return None
+
+def recover_pending_pair(tenant):
+    pending=pending_pair(tenant)
+    if not pending:return
+    path,data=pending;directory,_=config(tenant)
+    backups=directory/'pending-pair-backups';backups.mkdir(mode=0o700,exist_ok=True)
+    write_json(backups/(str(time.time_ns())+'-'+secrets.token_hex(4)+'.json'),data)
+    # Baileys writes me before registration; retaining it makes the next connection try login.
+    cleaned={key:value for key,value in data.items() if key not in ('me','pairingCode')}
+    write_json(path,cleaned)
+
 def provision(tenant,number):
     directory,c=config(tenant);name='deyoni-wa-'+tenant
     if c is None:
@@ -66,6 +87,14 @@ def provision(tenant,number):
     else:raise ValueError('الجلسة بدأت، انتظر قليلاً ثم حدّث الحالة.')
     if status['status']=='WORKING' and status['phone']!=number:raise ValueError('الجلسة مربوطة برقم مختلف. افصلها من واتساب قبل تغيير الرقم.')
     c['phone']=number;write_json(directory/'config.json',c)
+    if status['status'] in ('STOPPED','FAILED','SCAN_QR_CODE') and pending_pair(tenant):
+        if status['status']!='STOPPED':upstream(tenant,'/api/sessions/default/stop','POST',{})
+        recover_pending_pair(tenant)
+        try:upstream(tenant,'/api/sessions/default/start','POST',{})
+        except urllib.error.HTTPError as error:
+            if error.code!=404:raise
+            upstream(tenant,'/api/sessions','POST',{'name':'default','start':True})
+        return state(tenant)
     if status['status']=='STOPPED':
         try:upstream(tenant,'/api/sessions','POST',{'name':'default','start':True})
         except urllib.error.HTTPError as error:

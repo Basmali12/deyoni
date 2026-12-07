@@ -22,5 +22,5 @@ it('waits for fresh QR after an expired session restarts',async()=>{
  const source=readFileSync('whatsapp-settings.js','utf8').replace('return {render:renderCard','return {requestQr,render:renderCard');
  vm.runInContext(source+'\nthis.subject=WhatsAppSettings;',context);
  await context.subject.requestQr();await context.subject.refresh();await context.subject.refresh();
- expect(call.mock.calls.map(x=>x[0])).toEqual(['qr','status','qr','status']);
+ expect(call.mock.calls.map(x=>x[0])).toEqual(['qr','status','qr','status','qr']);
 });
