@@ -13,7 +13,7 @@ async function bridge(ctx:any,operation:string,data:any={}):Promise<any>{
   return result;
 }
 export const status=action({args:{},handler:async(ctx)=>bridge(ctx,'status')});
-export const activate=action({args:{phone:v.string()},handler:async(ctx,a)=>bridge(ctx,'activate',{phone:normalizePhone(a.phone)})});
+export const activate=action({args:{phone:v.string(),relink:v.optional(v.boolean())},handler:async(ctx,a)=>bridge(ctx,'activate',{phone:normalizePhone(a.phone),relink:a.relink===true})});
 export const pair=action({args:{phone:v.string()},handler:async(ctx,a)=>bridge(ctx,'pair',{phone:normalizePhone(a.phone)})});
 export const qr=action({args:{},handler:async(ctx)=>bridge(ctx,'qr')});
 export const storeName=internalQuery({args:{user:v.id('users')},handler:async(ctx,a)=>(await ctx.db.query('stores').withIndex('by_owner',q=>q.eq('owner',a.user)).unique())?.settings.name||'متجري'});

@@ -103,6 +103,20 @@ def provision(tenant,number):
     elif status['status'] in ('FAILED','SCAN_QR_CODE'):
         upstream(tenant,'/api/sessions/default/restart','POST',{})
     return state(tenant)
+def fresh_link(tenant,number):
+    directory,c=config(tenant)
+    if c and state(tenant)['status'] in ('FAILED','STOPPED'):
+        # Explicit re-link after phone-side logout; never resets a working connection.
+        auth=(directory/c.get('sessionFolder','sessions')/'noweb/default/creds.json').resolve()
+        if not auth.is_relative_to(directory.resolve()):raise ValueError('مسار جلسة واتساب غير صالح.')
+        if auth.exists():
+            backups=directory/'relink-backups';backups.mkdir(mode=0o700,exist_ok=True)
+            write_json(backups/(str(time.time_ns())+'-'+secrets.token_hex(4)+'.json'),json.loads(auth.read_text()))
+        try:upstream(tenant,'/api/sessions/default/logout','POST',{})
+        except urllib.error.HTTPError as error:
+            if error.code!=404:raise
+    return provision(tenant,number)
+
 def send(tenant,data,receipt=False):
     directory,c=config(tenant)
     recipient=phone(data.get('recipient'));request_id=str(data.get('requestId',''))
@@ -142,12 +156,12 @@ def send(tenant,data,receipt=False):
 def handle(tenant,operation,data):
     directory,c=config(tenant)
     if operation=='status':return state(tenant)
-    if operation=='activate':return provision(tenant,phone(data.get('phone')))
+    if operation=='activate':return (fresh_link if data.get('relink') is True else provision)(tenant,phone(data.get('phone')))
     if operation in ('test','receipt'):return send(tenant,data,operation=='receipt')
     current=state(tenant)
     if operation in ('pair','qr'):
         if operation=='qr' and c and current['status'] in ('FAILED','STOPPED'):
-            current=provision(tenant,c['phone'])
+            current=fresh_link(tenant,c['phone'])
         if current['status']!='SCAN_QR_CODE':return current
         if operation=='pair':return upstream(tenant,'/api/default/auth/request-code','POST',{'phoneNumber':phone(data.get('phone'))})
         return {'qr':'data:image/png;base64,'+base64.b64encode(upstream(tenant,'/api/default/auth/qr?format=image',image=True)).decode()}

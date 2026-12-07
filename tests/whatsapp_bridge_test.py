@@ -12,7 +12,7 @@ class BridgeTests(unittest.TestCase):
     call.assert_called_once_with(tenant,'/api/sessions/default/restart','POST',{})
     command.assert_not_called()
  def test_qr_recovers_expired_session_without_erasing_data(self):
-  with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'FAILED','phone':None}),patch.object(bridge,'provision',return_value={'status':'STARTING','phone':None}) as provision,patch.object(bridge,'upstream') as upstream:
+  with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'FAILED','phone':None}),patch.object(bridge,'fresh_link',return_value={'status':'STARTING','phone':None}) as provision,patch.object(bridge,'upstream') as upstream:
    self.assertEqual(bridge.handle('tenant','qr',{})['status'],'STARTING')
    provision.assert_called_once_with('tenant','9647701234567');upstream.assert_not_called()
  def test_iraqi_phone_formats_match(self):
@@ -55,6 +55,19 @@ class BridgeTests(unittest.TestCase):
    with patch.object(bridge,'ROOT',root):
     self.assertIsNone(bridge.pending_pair('tenant'));bridge.recover_pending_pair('tenant')
    self.assertEqual(json.loads(auth.read_text()),original);self.assertFalse((d/'pending-pair-backups').exists())
+ def test_explicit_relink_logs_out_revoked_auth_and_preserves_receipt_history(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   root=Path(tmp);d=root/'tenant';auth=d/'sessions/noweb/default/creds.json';auth.parent.mkdir(parents=True)
+   previous={'registered':False,'me':{'id':'9647701234567@s.whatsapp.net'},'account':{'details':'revoked'}}
+   bridge.write_json(auth,previous);cfg={'phone':'9647701234567','attempts':{'old-receipt-id-12345':{'status':'ACCEPTED'}}};bridge.write_json(d/'config.json',cfg)
+   with patch.object(bridge,'ROOT',root),patch.object(bridge,'state',return_value={'status':'FAILED','phone':'9647701234567'}),patch.object(bridge,'upstream',return_value={}) as call,patch.object(bridge,'provision',return_value={'status':'STARTING','phone':None}):
+    self.assertEqual(bridge.handle('tenant','activate',{'phone':'9647701234567','relink':True})['status'],'STARTING')
+    call.assert_called_once_with('tenant','/api/sessions/default/logout','POST',{})
+   self.assertEqual(json.loads((d/'config.json').read_text()),cfg)
+   backups=list((d/'relink-backups').glob('*.json'));self.assertEqual(len(backups),1);self.assertEqual(json.loads(backups[0].read_text()),previous)
+ def test_explicit_relink_does_not_log_out_working_session(self):
+  with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'WORKING','phone':'9647701234567'}),patch.object(bridge,'upstream') as call,patch.object(bridge,'provision',return_value={'status':'WORKING','phone':'9647701234567'}):
+   self.assertEqual(bridge.fresh_link('tenant','9647701234567')['status'],'WORKING');call.assert_not_called()
  def test_duplicate_requests_are_not_resent(self):
   with tempfile.TemporaryDirectory(dir='tests') as tmp:
    root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
