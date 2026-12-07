@@ -24,7 +24,7 @@ export const putConnection=internalMutation({args:{user:v.id('users'),refreshTok
   const data={owner:a.user,refreshToken:a.refreshToken,folderId:a.folderId};if(c)await ctx.db.replace('driveConnections',c._id,data);else await ctx.db.insert('driveConnections',data);
 }});
 export const start=action({args:{redirect:v.string()},handler:async(ctx,{redirect})=>{
-  const user=await owner(ctx);const u=new URL(redirect);if(!['http://127.0.0.1:5196','https://basmali12.github.io'].includes(u.origin))throw new ConvexError('عنوان رجوع غير مسموح.');
+  const user=await owner(ctx);const u=new URL(redirect);if(!['http://127.0.0.1:5196','https://basmali12.github.io','https://cashier.iraqaistudio.com'].includes(u.origin))throw new ConvexError('عنوان رجوع غير مسموح.');
   const email=await ctx.runQuery(internal.drive.userEmail,{user});if(!email)throw new ConvexError('ما لگينا إيميل حسابك. اطلع وادخل بحساب Google مرة ثانية.');
   const state=random(),verifier=random();
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
