@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi,afterEach} from 'vitest';
 import {convexTest} from 'convex-test';
 import core from '@convex-dev/auth/test';
 import {mutationGeneric,componentsGeneric} from 'convex/server';
@@ -18,6 +18,22 @@ async function merchant(t:any,name:string){
   const client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});return {client,id};
 }
 describe('Merchant data isolation',()=>{
+  afterEach(()=>vi.unstubAllGlobals());
+  it('suggests the signed-in email and requests only app-file Drive access',async()=>{
+    const t=setup(),a=await merchant(t,'Ali');const url=new URL(await a.client.action(api.drive.start,{redirect:'http://127.0.0.1:5196/'}));
+    expect(url.searchParams.get('login_hint')).toBe('Ali@example.com');expect(url.searchParams.get('scope')?.split(' ')).toEqual(['openid','email','https://www.googleapis.com/auth/drive.file']);expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+  });
+  it.each([true,false])('returns to the cashier after consent and rejects another email (matching=%s)',async matching=>{
+    const t=setup(),a=await merchant(t,'Ali');const url=new URL(await a.client.action(api.drive.start,{redirect:'http://127.0.0.1:5196/'}));
+    vi.stubGlobal('fetch',vi.fn(async(input:any)=>{
+      const url=String(input);
+      if(url.includes('oauth2.googleapis.com/token'))return Response.json({access_token:'test',refresh_token:'refresh-test',scope:'https://www.googleapis.com/auth/drive.file'});
+      if(url.includes('userinfo'))return Response.json({email_verified:true,email:matching?'Ali@example.com':'different@example.com'});
+      return Response.json({id:'folder-test'});
+    }));
+    const result=await t.fetch('/drive/callback?state='+url.searchParams.get('state')+'&code=test');expect(result.status).toBe(302);
+    const target=new URL(result.headers.get('location')!);expect(target.hash).toBe('');expect(target.searchParams.get('drive')).toBe(matching?'connected':'failed');expect((await a.client.query(api.drive.status,{})).connected).toBe(matching);
+  });
   it('rejects anonymous access',async()=>{const t=setup();await expect(t.query(api.store.snapshot,{})).rejects.toThrow('ادخل لحسابك');});
   it('keeps stores separate and rejects stale writes atomically',async()=>{
     const t=setup(),a=await merchant(t,'Ali'),b=await merchant(t,'B');

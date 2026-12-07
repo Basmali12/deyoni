@@ -4,6 +4,7 @@ import { BackupData,Ledger } from './domain.js';
 import {owner} from './identity';
 import {enqueuePayment,cancelMissingPayments} from './receipts';
 import {syncAccess} from './customerPortal';
+import {enqueuePurchase} from './push';
 export {owner} from './identity';
 
 const kinds=['categories','products','customers','transactions'] as const;
@@ -11,7 +12,7 @@ export const snapshot=query({args:{},handler:async(ctx)=>{
   const user=await owner(ctx);
   const store=await ctx.db.query('stores').withIndex('by_owner',q=>q.eq('owner',user)).unique();
   if(!store)return null;
-  const result:any={version:1,store:store.settings,accountingEpoch:store.accountingEpoch??0,cart:[],drafts:{},ui:{category:'الكل',search:''},demoMode:false};
+  const result:any={version:1,store:store.settings,accountingEpoch:store.accountingEpoch??0,cart:[],drafts:{},ui:{category:'الكل',search:''}};
   for(const kind of kinds)result[kind]=(await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',user).eq('kind',kind)).collect()).sort((a,b)=>a.position-b.position).map(r=>r.data);
   return {revision:store.revision,data:result};
 }});
@@ -37,7 +38,7 @@ export const save=mutation({args:{expectedRevision:v.number(),data:v.any(),resto
     for(const [position,record] of data[kind].entries()){
       const previous=existing.get(record.id);existing.delete(record.id);
       if(previous){if(previous.position!==position||JSON.stringify(previous.data)!==JSON.stringify(record))await ctx.db.patch('records',previous._id,{data:record,position});}
-      else {await ctx.db.insert('records',{owner:user,kind,recordId:record.id,data:record,position});if(kind==='transactions'&&record.type==='debt_payment'&&!args.restore)newPayments.push(record);}
+      else {await ctx.db.insert('records',{owner:user,kind,recordId:record.id,data:record,position});if(kind==='transactions'&&!args.restore){if(record.type==='debt_payment')newPayments.push(record);if(['cash_sale','credit_sale'].includes(record.type))await enqueuePurchase(ctx,user,store._id,record);}}
     }
     for(const record of existing.values())await ctx.db.delete('records',record._id);
   }

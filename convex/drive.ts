@@ -3,12 +3,13 @@ import { v,ConvexError } from 'convex/values';
 import { internal } from './_generated/api';
 import { owner } from './identity';
 import {access} from './driveAccess';
-import {uploadAsset} from './driveAssets';
+import {uploadAsset,releaseAsset} from './driveAssets';
 
 const scope='openid email https://www.googleapis.com/auth/drive.file';
 export async function hash(value:string){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))).map(x=>x.toString(16).padStart(2,'0')).join('');}
 const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x=>x.toString(16).padStart(2,'0')).join('');
 export const status=query({args:{},handler:async(ctx)=>{const user=await owner(ctx);const c=await ctx.db.query('driveConnections').withIndex('by_owner',q=>q.eq('owner',user)).unique();return {connected:!!c,folderId:c?.folderId??null};}});
+export const verify=action({args:{},handler:async(ctx)=>{await access(ctx,await owner(ctx));return true;}});
 export const connection=internalQuery({args:{user:v.id('users')},handler:async(ctx,{user})=>ctx.db.query('driveConnections').withIndex('by_owner',q=>q.eq('owner',user)).unique()});
 export const userEmail=internalQuery({args:{user:v.id('users')},handler:async(ctx,{user})=>(await ctx.db.get('users',user))?.email});
 export const putFlow=internalMutation({args:{user:v.id('users'),stateHash:v.string(),verifier:v.string(),redirect:v.string()},handler:async(ctx,a)=>{
@@ -24,11 +25,13 @@ export const putConnection=internalMutation({args:{user:v.id('users'),refreshTok
 }});
 export const start=action({args:{redirect:v.string()},handler:async(ctx,{redirect})=>{
   const user=await owner(ctx);const u=new URL(redirect);if(!['http://127.0.0.1:5196','https://basmali12.github.io'].includes(u.origin))throw new ConvexError('عنوان رجوع غير مسموح.');
+  const email=await ctx.runQuery(internal.drive.userEmail,{user});if(!email)throw new ConvexError('ما لگينا إيميل حسابك. اطلع وادخل بحساب Google مرة ثانية.');
   const state=random(),verifier=random();
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
   const challenge=btoa(String.fromCharCode(...digest)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   await ctx.runMutation(internal.drive.putFlow,{user,stateHash:await hash(state),verifier,redirect});
   const params=new URLSearchParams({client_id:process.env.AUTH_GOOGLE_CLIENT_ID!,redirect_uri:process.env.CONVEX_SITE_URL+'/drive/callback',response_type:'code',scope,state,access_type:'offline',prompt:'consent',code_challenge:challenge,code_challenge_method:'S256'});
+  params.set('login_hint',email);
   return 'https://accounts.google.com/o/oauth2/v2/auth?'+params;
 }});
 export {access} from './driveAccess';
@@ -37,7 +40,7 @@ export const ownsImage=internalQuery({args:{user:v.id('users'),fileId:v.string()
 export const upload=action({args:{dataUrl:v.string()},handler:async(ctx,{dataUrl}):Promise<{fileId:string}>=>{
   const user=await owner(ctx);if(dataUrl.length>220000||!dataUrl.startsWith('data:image/webp;base64,'))throw new ConvexError('الصورة مو صالحة أو كبيرة.');
   const bytes=Uint8Array.from(atob(dataUrl.split(',')[1]),c=>c.charCodeAt(0));if(new TextDecoder().decode(bytes.slice(0,4))!=='RIFF'||new TextDecoder().decode(bytes.slice(8,12))!=='WEBP')throw new ConvexError('صيغة الصورة مو صالحة.');
-  const fileId=await uploadAsset(ctx,user,bytes,'product');await ctx.runMutation(internal.drive.addImage,{user,fileId,mimeType:'image/webp'});return {fileId};
+  const fileId=await uploadAsset(ctx,user,bytes,'product');try{await ctx.runMutation(internal.drive.addImage,{user,fileId,mimeType:'image/webp'});return {fileId};}finally{await releaseAsset(ctx,user,fileId);}
 }});
 export const image=action({args:{fileId:v.string()},handler:async(ctx,{fileId})=>{
   const user=await owner(ctx);if(!await ctx.runQuery(internal.drive.ownsImage,{user,fileId}))throw new ConvexError('الصورة مو متوفرة لحسابك.');

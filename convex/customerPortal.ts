@@ -4,9 +4,11 @@ import {internal} from './_generated/api';
 import {owner} from './identity';
 import {hash,randomHex,normalizeCode,encrypt,decrypt,customerSession} from './customerSecurity';
 import {Ledger} from './domain.js';
+import {releaseAsset} from './driveAssets';
 import {uploadProof,removeProof,readProof} from './proofDrive';
 import {access as driveAccess} from './drive';
 import {enqueuePayment,pendingReminders} from './receipts';
+import {revokeSession} from './push';
 
 const getStore=(ctx:any,user:any)=>ctx.db.query('stores').withIndex('by_owner',(q:any)=>q.eq('owner',user)).unique();
 const getCustomer=(ctx:any,user:any,id:string)=>ctx.db.query('records').withIndex('by_owner_kind_id',(q:any)=>q.eq('owner',user).eq('kind','customers').eq('recordId',id)).unique();
@@ -62,7 +64,7 @@ export const login=action({args:{shop:v.id('stores'),code:v.string()},handler:as
  const token=randomHex();const result=await ctx.runMutation(internal.customerPortal.authenticate,{shop:a.shop,codeHash:await hash(a.shop+'|'+code),tokenHash:await hash(token)});
  if(result.error)throw new ConvexError(result.error);return {token,expiresAt:result.expiresAt};
 }});
-export const logout=mutation({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{const {session}=await customerSession(ctx,a.shop,a.token);await ctx.db.delete('customerSessions',session._id);}});
+export const logout=mutation({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{const {session}=await customerSession(ctx,a.shop,a.token);await revokeSession(ctx,session._id);await ctx.db.delete('customerSessions',session._id);}});
 export const sessionData=internalQuery({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>customerSession(ctx,a.shop,a.token)});
 export const account=query({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{
  const s=await customerSession(ctx,a.shop,a.token),rows=await ledger(ctx,s.store.owner),transactions=rows.map((r:any)=>r.data).filter((t:any)=>t.customerId===s.customer.id);
@@ -73,7 +75,8 @@ export const account=query({args:{shop:v.id('stores'),token:v.string()},handler:
 export const products=query({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{
  const s=await customerSession(ctx,a.shop,a.token);
  const rows=await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',s.store.owner).eq('kind','products')).collect();
- return rows.sort((a,b)=>a.position-b.position).map(r=>({id:r.recordId,name:r.data.name,priceIqd:r.data.price,hasImage:!!r.data.imageStorageId}));
+ const categories=await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',s.store.owner).eq('kind','categories')).collect();const names=new Map(categories.map(r=>[r.recordId,r.data.name]));
+ return rows.sort((a,b)=>a.position-b.position).map(r=>({id:r.recordId,name:r.data.name,priceIqd:r.data.price,hasImage:!!r.data.imageStorageId,quantity:Math.max(0,Number(r.data.quantity)||0),categoryId:r.data.categoryId||'',category:names.get(r.data.categoryId)||'بدون تصنيف'}));
 }});
 export const productFile=internalQuery({args:{shop:v.id('stores'),token:v.string(),productId:v.string()},handler:async(ctx,a)=>{
  const s=await customerSession(ctx,a.shop,a.token);const product=await ctx.db.query('records').withIndex('by_owner_kind_id',q=>q.eq('owner',s.store.owner).eq('kind','products').eq('recordId',a.productId)).unique();
@@ -117,7 +120,7 @@ export const submitPayment=action({args:{shop:v.id('stores'),token:v.string(),am
  if(mime!=='image/webp')throw new ConvexError('حدّث التطبيق حتى تتحول الصورة لصيغة WebP قبل الإرسال.');
  if(!valid||bytes.length>600000)throw new ConvexError('الصورة مو صالحة.');
  const fileId=await uploadProof(ctx,session.store.owner,bytes,mime);let keep=true;
- try{const result=await ctx.runMutation(internal.customerPortal.createRequest,{shop:a.shop,token:a.token,amountIqd:a.amountIqd,reference,clientId:a.clientId,proofDriveFileId:fileId,proofMimeType:mime});keep=result.created;return {id:result.id};}catch(error){try{const saved=await ctx.runQuery(internal.customerPortal.existingRequest,{shop:a.shop,token:a.token,clientId:a.clientId});keep=saved?.proofDriveFileId===fileId;}catch{/* Preserve the file if commit status cannot be checked. */}throw error;}finally{if(!keep)await ctx.scheduler.runAfter(0,internal.driveAssets.cleanup,{user:session.store.owner,fileId,attempt:0});}
+ try{const result=await ctx.runMutation(internal.customerPortal.createRequest,{shop:a.shop,token:a.token,amountIqd:a.amountIqd,reference,clientId:a.clientId,proofDriveFileId:fileId,proofMimeType:mime});keep=result.created;return {id:result.id};}catch(error){try{const saved=await ctx.runQuery(internal.customerPortal.existingRequest,{shop:a.shop,token:a.token,clientId:a.clientId});keep=saved?.proofDriveFileId===fileId;}catch{/* Preserve the file if commit status cannot be checked. */}throw error;}finally{await releaseAsset(ctx,session.store.owner,fileId);if(!keep)await ctx.scheduler.runAfter(0,internal.driveAssets.cleanup,{user:session.store.owner,fileId,attempt:0});}
 }});
 const cursorArg=v.optional(v.union(v.string(),v.null()));
 export const merchantRequests=query({args:{cursor:cursorArg},handler:async(ctx,a)=>{
@@ -170,7 +173,7 @@ export const cleanupDriveProof=internalAction({args:{id:v.id('deletedPaymentRequ
 }});
 export const legacyProofs=internalQuery({args:{user:v.id('users'),cursor:v.union(v.string(),v.null())},handler:async(ctx,a)=>{const page=await ctx.db.query('paymentRequests').withIndex('by_owner',q=>q.eq('owner',a.user)).paginate({numItems:20,cursor:a.cursor});return {...page,page:page.page.filter(r=>r.proof&&!r.proofDriveFileId)};}});
 export const attachDriveProof=internalMutation({args:{id:v.id('paymentRequests'),storageId:v.id('_storage'),fileId:v.string(),mimeType:v.string()},handler:async(ctx,a)=>{const row=await ctx.db.get('paymentRequests',a.id);if(!row||row.proof!==a.storageId||row.proofDriveFileId)return false;await ctx.db.patch('paymentRequests',a.id,{proof:undefined,proofDriveFileId:a.fileId,proofMimeType:a.mimeType,customerHidden:row.createdAt<=Date.now()-30*86400000});await ctx.storage.delete(a.storageId);return true;}});
-export const migrateProofs=internalAction({args:{user:v.id('users'),cursor:v.union(v.string(),v.null())},handler:async(ctx,a):Promise<any>=>{const page=await ctx.runQuery(internal.customerPortal.legacyProofs,a);let moved=0;for(const row of page.page){const blob=await ctx.storage.get(row.proof!);if(!blob)continue;const fileId=await uploadProof(ctx,a.user,new Uint8Array(await blob.arrayBuffer()),blob.type);const kept=await ctx.runMutation(internal.customerPortal.attachDriveProof,{id:row._id,storageId:row.proof!,fileId,mimeType:blob.type});if(kept)moved++;else await removeProof(ctx,a.user,fileId);}return {moved,isDone:page.isDone,continueCursor:page.continueCursor};}});
+export const migrateProofs=internalAction({args:{user:v.id('users'),cursor:v.union(v.string(),v.null())},handler:async(ctx,a):Promise<any>=>{const page=await ctx.runQuery(internal.customerPortal.legacyProofs,a);let moved=0;for(const row of page.page){const blob=await ctx.storage.get(row.proof!);if(!blob)continue;const fileId=await uploadProof(ctx,a.user,new Uint8Array(await blob.arrayBuffer()),blob.type);let kept;try{kept=await ctx.runMutation(internal.customerPortal.attachDriveProof,{id:row._id,storageId:row.proof!,fileId,mimeType:blob.type});}finally{await releaseAsset(ctx,a.user,fileId);}if(kept)moved++;else await removeProof(ctx,a.user,fileId);}return {moved,isDone:page.isDone,continueCursor:page.continueCursor};}});
 
 // Indexed, bounded lifecycle work: hide for the customer at 30 days, purge at 60.
 // This helper never writes stores, ledger records, customers, codes or balances.

@@ -1,0 +1,47 @@
+import {beforeEach,afterEach,it,expect,vi} from 'vitest';
+import {convexTest} from 'convex-test';
+import core from '@convex-dev/auth/test';
+import {mutationGeneric,componentsGeneric} from 'convex/server';
+import {v} from 'convex/values';
+import {generateKeyPairSync,randomUUID} from 'node:crypto';
+import schema from '../convex/schema';
+import {api,internal} from '../convex/_generated/api';
+import {Ledger} from '../convex/domain.js';
+const modules=import.meta.glob('../convex/**/*.{ts,js}');
+beforeEach(()=>{vi.useFakeTimers();vi.stubEnv('CUSTOMER_CODE_KEY','01'.repeat(32));vi.stubEnv('FCM_PROJECT_ID','test-notifications');vi.stubEnv('FCM_SERVICE_ACCOUNT_JSON','{}');vi.stubEnv('FCM_ENABLED','true');vi.stubEnv('FCM_TEST_DEVICE','');});
+afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+function setup(){const t=convexTest(schema,modules);t.registerComponent('auth',core.schema,{...core.modules,'../component/testing.ts':async()=>({create:mutationGeneric({args:{userId:v.string()},handler:async(ctx,{userId})=>ctx.db.insert('sessions',{userId,component:'authGoogle'})})})});return t;}
+async function merchant(t:any,name='A'){
+ const owner=await t.run((ctx:any)=>ctx.db.insert('users',{name,email:name+'@example.com'})),session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:owner}),client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});
+ let snapshot=await client.query(api.store.snapshot,{});snapshot.data.customers=[{id:'c1',name:'زبون أول',phone:'',notes:''},{id:'c2',name:'زبون ثاني',phone:'',notes:''}];snapshot.data.products=[{id:'p',name:'منتج',price:1000,cost:500,quantity:10,categoryId:'',barcode:''}];await client.mutation(api.store.save,{expectedRevision:snapshot.revision,data:snapshot.data});
+ const access=await client.action(api.customerPortal.merchantAccess,{customerId:'c1'}),login=await t.action(api.customerPortal.login,{shop:access.shop,code:access.code});return {owner,client,shop:access.shop,token:login.token};
+}
+async function subscribe(t:any,m:any,id='a'.repeat(32),token='fcm-test-registration-token-A') {await t.mutation(api.push.register,{shop:m.shop,token:m.token,deviceId:id,registrationToken:token});}
+async function purchase(t:any,m:any,id='sale-1',type='credit_sale',customerId='c1',restore=false){const s=await m.client.query(api.store.snapshot,{});s.data.cart=[{productId:'p',quantity:1}];const next=Ledger.sale(s.data,{type,customerId,id,at:new Date().toISOString(),expected:Ledger.signature(Ledger.quote(s.data))});await m.client.mutation(api.store.save,{expectedRevision:s.revision,data:next,restore});return t.run((ctx:any)=>ctx.db.query('pushDeliveries').collect());}
+it('creates one event per saved purchase and one delivery per consenting device, with no repeated event on edits',async()=>{
+ const t=setup(),m=await merchant(t);await subscribe(t,m);await subscribe(t,m,'b'.repeat(32),'fcm-test-registration-token-B');const jobs=await purchase(t,m);expect(jobs).toHaveLength(2);expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toHaveLength(1);
+ const s=await m.client.query(api.store.snapshot,{});s.data.store.name='اسم جديد';await m.client.mutation(api.store.save,{expectedRevision:s.revision,data:s.data});expect(await t.run(ctx=>ctx.db.query('pushDeliveries').collect())).toHaveLength(2);expect((await t.query(api.customerPortal.account,{shop:m.shop,token:m.token})).balanceIqd).toBe(1000);
+ const [one,two]=await Promise.all([t.mutation(internal.push.claim,{id:jobs[0]._id}),t.mutation(internal.push.claim,{id:jobs[0]._id})]);expect([one,two].filter(Boolean)).toHaveLength(1);expect(JSON.stringify((one||two).data)).not.toContain('fcm-test');
+});
+it('does not enqueue without consent, for anonymous cash, or while importing old invoices',async()=>{
+ const t=setup(),m=await merchant(t);expect(await purchase(t,m)).toHaveLength(0);await subscribe(t,m);expect(await purchase(t,m,'sale-import','credit_sale','c1',true)).toHaveLength(0);expect(await purchase(t,m,'sale-cash','cash_sale','')).toHaveLength(0);
+});
+it('notifies identified cash customers without increasing debt',async()=>{const t=setup(),m=await merchant(t);await subscribe(t,m);expect(await purchase(t,m,'sale-cash','cash_sale')).toHaveLength(1);const account=await t.query(api.customerPortal.account,{shop:m.shop,token:m.token});expect(account.balanceIqd).toBe(0);expect(account.transactions[0].type).toBe('cash_sale');});
+it('enforces sessions and recipient ownership, and cancels pending notifications on logout or reset',async()=>{
+ const t=setup(),m=await merchant(t),other=await merchant(t,'B');await expect(t.mutation(api.push.register,{shop:m.shop,token:other.token,deviceId:'a'.repeat(32),registrationToken:'fcm-test-registration-token'})).rejects.toThrow();await subscribe(t,m);const [job]=await purchase(t,m);expect(await t.query(api.push.inbox,{shop:other.shop,token:other.token})).toEqual([]);expect(await t.query(api.push.resolve,{shop:other.shop,token:other.token,eventId:job.eventId,deviceId:'a'.repeat(32)})).toBeNull();
+ await m.client.action(api.customerPortal.merchantAccess,{customerId:'c1',reset:true});expect(await t.mutation(internal.push.claim,{id:job._id})).toBeNull();expect((await t.run(ctx=>ctx.db.get('pushDeliveries',job._id)))!.status).toBe('CANCELED');
+ const access=await m.client.action(api.customerPortal.merchantAccess,{customerId:'c1'}),login=await t.action(api.customerPortal.login,{shop:m.shop,code:access.code});m.token=login.token;await subscribe(t,m);await t.mutation(api.customerPortal.logout,{shop:m.shop,token:m.token});expect((await t.run(ctx=>ctx.db.query('pushDevices').collect()))[0].active).toBe(false);
+});
+it('does not deliver an old customer event after the device switches accounts',async()=>{
+ const t=setup(),m=await merchant(t);await subscribe(t,m);const [job]=await purchase(t,m);const access=await m.client.action(api.customerPortal.merchantAccess,{customerId:'c2'}),login=await t.action(api.customerPortal.login,{shop:m.shop,code:access.code});await subscribe(t,{...m,token:login.token});expect(await t.mutation(internal.push.claim,{id:job._id})).toBeNull();
+});
+it('bounds retries and does not invalidate a refreshed token on a late UNREGISTERED response',async()=>{
+ const t=setup(),m=await merchant(t);await subscribe(t,m);const [job]=await purchase(t,m);let claimed=await t.mutation(internal.push.claim,{id:job._id});await subscribe(t,m,'a'.repeat(32),'fcm-new-registration-token');await t.mutation(internal.push.finish,{id:job._id,attempt:claimed.attempt,result:'UNREGISTERED'});expect((await t.run(ctx=>ctx.db.query('pushDevices').collect()))[0].active).toBe(true);
+ const rows=await purchase(t,m,'sale-2'),next=rows.find((r:any)=>r.eventId!==job.eventId)!;for(let attempt=1;attempt<=4;attempt++){claimed=await t.mutation(internal.push.claim,{id:next._id});expect(claimed.attempt).toBe(attempt);await t.mutation(internal.push.finish,{id:next._id,attempt,result:'RETRY'});vi.setSystemTime(Date.now()+180000);}const row=await t.run(ctx=>ctx.db.get('pushDeliveries',next._id));expect(row!.status).toBe('FAILED');expect(row!.attempts).toBe(4);expect((await t.query(api.customerPortal.account,{shop:m.shop,token:m.token})).balanceIqd).toBe(2000);
+});
+it('cleans notification records after 30 days while preserving purchases and balances',async()=>{const t=setup(),m=await merchant(t);await subscribe(t,m);await purchase(t,m);vi.setSystemTime(Date.now()+31*86400000);await t.mutation(internal.push.cleanup,{});expect(await t.run(ctx=>ctx.db.query('pushDeliveries').collect())).toEqual([]);expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toEqual([]);const rows=await m.client.query(api.store.snapshot,{});expect(rows.data.transactions).toHaveLength(1);expect(Ledger.balance(rows.data,'c1')).toBe(100000);});
+it('uses authenticated FCM HTTP v1 with a small data-only payload and claims repeated dispatch once',async()=>{
+ const t=setup(),m=await merchant(t);await subscribe(t,m);const [job]=await purchase(t,m);const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});vi.stubEnv('FCM_SERVICE_ACCOUNT_JSON',JSON.stringify({project_id:'test-notifications',client_email:'sender@example.invalid',private_key_id:randomUUID(),private_key:privateKey.export({type:'pkcs8',format:'pem'})}));
+ const transport=vi.fn(async(input:any,options:any)=>{if(String(input).includes('oauth2.googleapis.com')){const assertion=new URLSearchParams(options.body).get('assertion')!;const claims=JSON.parse(Buffer.from(assertion.split('.')[1],'base64url').toString());expect(claims.scope).toBe('https://www.googleapis.com/auth/firebase.messaging');return Response.json({access_token:'test-oauth',expires_in:3600});}expect(String(input)).toBe('https://fcm.googleapis.com/v1/projects/test-notifications/messages:send');const body=JSON.parse(options.body);expect(Object.keys(body.message.data).sort()).toEqual(['deviceId','eventId','shop']);expect(body.message.notification).toBeUndefined();expect(options.headers.Authorization).toBe('Bearer test-oauth');return Response.json({name:'projects/test-notifications/messages/test'});});vi.stubGlobal('fetch',transport);
+ await Promise.all([t.action(internal.pushDelivery.dispatch,{id:job._id}),t.action(internal.pushDelivery.dispatch,{id:job._id})]);expect(transport).toHaveBeenCalledTimes(2);expect((await t.run(ctx=>ctx.db.get('pushDeliveries',job._id)))!.status).toBe('ACCEPTED');expect((await t.query(api.customerPortal.account,{shop:m.shop,token:m.token})).balanceIqd).toBe(1000);
+});

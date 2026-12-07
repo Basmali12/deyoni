@@ -1,0 +1,23 @@
+{
+  "production": {
+    "projectId": "deyoni-pos-2026",
+    "appId": "1:817275229876:web:65b2a6e5952eb175ade9e1",
+    "storageBucket": "deyoni-pos-2026.firebasestorage.app",
+    "apiKey": "AIzaSyCNE4QgivVdGK-BrWOmWAGOsqVvrBrpZtk",
+    "authDomain": "deyoni-pos-2026.firebaseapp.com",
+    "messagingSenderId": "817275229876",
+    "projectNumber": "817275229876",
+    "version": "2"
+  },
+  "development": {
+    "projectId": "deyoni-pos-2026",
+    "appId": "1:817275229876:web:7a8a1d1a91c5cf92ade9e1",
+    "storageBucket": "deyoni-pos-2026.firebasestorage.app",
+    "apiKey": "AIzaSyCNE4QgivVdGK-BrWOmWAGOsqVvrBrpZtk",
+    "authDomain": "deyoni-pos-2026.firebaseapp.com",
+    "messagingSenderId": "817275229876",
+    "projectNumber": "817275229876",
+    "version": "2"
+  },
+  "vapidKey": "BG64feJEB28TNgDm3kc6vIDLQtMpwPykRtxtJSXmArGaIr8oJ08yNKMRHob1wo4SQeUI4yEhrKqhE6kjyfWlB5o"
+}

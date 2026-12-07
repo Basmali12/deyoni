@@ -4,6 +4,11 @@ import { internal,api } from './_generated/api';
 import { hash } from './drive';
 
 const http=httpRouter();
+http.route({path:'/push/resolve',method:'OPTIONS',handler:httpAction(async()=>new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Access-Control-Max-Age':'86400'}}))});
+http.route({path:'/push/resolve',method:'POST',handler:httpAction(async(ctx,request)=>{
+ const headers={'Access-Control-Allow-Origin':'*','Content-Type':'application/json','Cache-Control':'no-store'};
+ try{if(Number(request.headers.get('Content-Length')||0)>10000)return new Response('{}',{status:400,headers});const a=await request.json();const data=await ctx.runQuery(api.push.resolve,{shop:a.shop,token:a.token,eventId:a.eventId,deviceId:a.deviceId});return new Response(JSON.stringify(data),{headers});}catch{return new Response('null',{status:401,headers});}
+})});
 http.route({path:'/customer/manifest',method:'GET',handler:httpAction(async(ctx,request)=>{
  const url=new URL(request.url),base=url.searchParams.get('base')||'',shop=url.searchParams.get('shop')||'';
  if(!['http://127.0.0.1:5196/','https://basmali12.github.io/deyoni/'].includes(base))return new Response('Invalid origin',{status:400});
@@ -13,7 +18,7 @@ http.route({path:'/customer/manifest',method:'GET',handler:httpAction(async(ctx,
 http.route({path:'/drive/callback',method:'GET',handler:httpAction(async(ctx,request)=>{
   const u=new URL(request.url),state=u.searchParams.get('state');if(!state)return new Response('Invalid state',{status:400});
   const flow=await ctx.runMutation(internal.drive.consumeFlow,{stateHash:await hash(state)});if(!flow)return new Response('Expired or invalid request',{status:400});
-  const target=new URL(flow.redirect);target.hash='settings';
+  const target=new URL(flow.redirect);
   try{
     const code=u.searchParams.get('code');if(!code)throw Error('denied');
     const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:process.env.AUTH_GOOGLE_CLIENT_ID!,client_secret:process.env.AUTH_GOOGLE_CLIENT_SECRET!,code,code_verifier:flow.verifier,grant_type:'authorization_code',redirect_uri:process.env.CONVEX_SITE_URL+'/drive/callback'}),signal:AbortSignal.timeout(20000)});

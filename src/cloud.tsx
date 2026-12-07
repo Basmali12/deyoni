@@ -4,6 +4,7 @@ import {ConvexReactClient,useConvexAuth} from 'convex/react';
 import {ConvexAuthProvider,useAuthActions} from '@convex-dev/auth/react';
 import {useSignInWithGoogle,useOauth} from '@convex-dev/auth/methods/google/react';
 import {api} from '../convex/_generated/api';
+import {listenForPurchasePush} from './push-client';
 
 declare const escapeHtml:(s:any)=>string;
 declare const toast:(s:string)=>void;
@@ -12,6 +13,7 @@ declare const BackupData:any;
 declare const WhatsAppSettings:any;
 declare const ReceiptSettings:any;
 declare const CustomerPortal:any;
+declare const BannerSettings:any;
 declare const __CONVEX_URL__:string;
 const client=new ConvexReactClient(__CONVEX_URL__);
 let hooks:any,user:any=null,revision=-1,ready=false,signOutAction:any,drive:any={connected:false},uiDefaults:any={},unsubscribe:(()=>void)|undefined;
@@ -22,24 +24,48 @@ async function hydrate(data:any){for(const p of data.products??[]){if(!p.imageSt
 function installSnapshot(snapshot:any){if(!snapshot||document.querySelector('dialog[open]'))return;revision=snapshot.revision;ready=true;hooks.write(decorate(snapshot.data));hydrate(snapshot.data);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';}
 function Auth(){
   const {isLoading,isAuthenticated}=useConvexAuth();const {signIn}=useSignInWithGoogle(api.auth);const {flowError}=useOauth();const {signOut}=useAuthActions();const [error,setError]=useState('');const [connecting,setConnecting]=useState(false);
+  const [needsDrive,setNeedsDrive]=useState(false),[attempt,setAttempt]=useState(0);
+  async function connectDrive(){setError('');setConnecting(true);try{location.assign(await client.action(api.drive.start,{redirect:location.origin+location.pathname}));}catch(e){setError(message(e));setConnecting(false);}}
   useEffect(()=>{signOutAction=signOut;},[signOut]);
   useEffect(()=>{
     let active=true;unsubscribe?.();ready=false;revision=-1;
     document.body.classList.toggle('cloud-locked',!isAuthenticated);
-    if(!isAuthenticated){user=null;images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();CustomerPortal.reset();hooks.clear();return;}
+    if(!isAuthenticated){user=null;drive={connected:false};setNeedsDrive(false);images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();CustomerPortal.reset();BannerSettings.reset();hooks.clear();return;}
     document.body.classList.add('cloud-locked');
-    (async()=>{try{user=await client.query(api.users.current,{});await client.mutation(api.store.initialize,{});const snapshot=await client.query(api.store.snapshot,{});if(!active)return;drive=await client.query(api.drive.status,{});installSnapshot(snapshot);const watch=client.watchQuery(api.store.snapshot,{});unsubscribe=watch.onUpdate(()=>{try{installSnapshot(watch.localQueryResult());}catch{toast('المزامنة ما كملت. تأكد من النت وجرب.');}});setError('');document.body.classList.remove('cloud-locked');}catch(e){document.body.classList.add('cloud-locked');setError(message(e));}})();
+    (async()=>{try{
+      const account=await client.query(api.users.current,{});if(!active)return;user=account;
+      const connection=await client.query(api.drive.status,{});if(!active)return;drive=connection;
+      const url=new URL(location.href),result=url.searchParams.get('drive');
+      if(result){url.searchParams.delete('drive');history.replaceState(null,'',url);}
+      if(!drive.connected){
+        setNeedsDrive(true);
+        if(result==='failed'){setError('ربط درايف ما كمل. وافق على صلاحية الملفات وبنفس الإيميل حتى نفتح محلك.');return;}
+        setConnecting(true);const next=await client.action(api.drive.start,{redirect:location.origin+location.pathname});if(active)location.assign(next);return;
+      }
+      // Re-check saved consent on entry so revoked permission can be renewed here.
+      try{await client.action(api.drive.verify,{});}catch(e){if(active)setNeedsDrive(true);throw e;}
+      if(!active)return;setNeedsDrive(false);setConnecting(false);
+      await client.mutation(api.store.initialize,{});const snapshot=await client.query(api.store.snapshot,{});if(!active)return;
+      installSnapshot(snapshot);const watch=client.watchQuery(api.store.snapshot,{});unsubscribe=watch.onUpdate(()=>{try{installSnapshot(watch.localQueryResult());}catch{toast('المزامنة ما كملت. تأكد من النت وجرب.');}});setError('');document.body.classList.remove('cloud-locked');
+    }catch(e){if(active){document.body.classList.add('cloud-locked');setConnecting(false);setError(message(e));}}})();
     return()=>{active=false;unsubscribe?.();};
-  },[isAuthenticated]);
+  },[isAuthenticated,attempt]);
+  if(isAuthenticated&&needsDrive)return <section className="cloud-login-card"><div className="cloud-login-mark">د</div><h1>نربط صور محلك</h1><p>نحفظ صور المنتجات والوصولات بدرايفك، على نفس إيميل دخولك.</p><p className="drive-account" dir="ltr">{user?.email}</p><button className="primary-button" disabled={connecting} onClick={connectDrive}>{connecting?'دا نفتح إذن Google…':'كمّل ربط درايف'}</button>{error&&<p role="alert" className="form-error">{error}</p>}<button className="outline-button" disabled={connecting} onClick={()=>signOut()}>ادخل بحساب ثاني</button></section>;
+  if(isAuthenticated&&error)return <section className="cloud-login-card"><h1>ما كمل فتح المحل</h1><p role="alert" className="form-error">{error}</p><button className="primary-button" onClick={()=>{setError('');setAttempt(n=>n+1);}}>جرّب مرة ثانية</button><button className="outline-button" onClick={()=>signOut()}>اطلع من الحساب</button></section>;
   if(isAuthenticated&&!error)return <div className="cloud-login-card cloud-loading">دا نفتح حساب محلك…</div>;
-  return <section className="cloud-login-card"><div className="cloud-login-mark">د</div><h1>ديوني</h1><p>حسابات محلك، محفوظة إلك.</p><button className="primary-button" disabled={isLoading||connecting} onClick={async()=>{setError('');setConnecting(true);try{const result=await signIn({redirectTo:location.origin+location.pathname});if(result.status!=='redirect')setError('ما گدرنا نبدي تسجيل Google.');}catch(e){setError(message(e));}finally{setConnecting(false);}}}>{isLoading||connecting?'دا نتصل…':'ادخل بحساب Google'}</button><p className="note">كل متجر بحساب مستقل. تربط Google Drive لحفظ صور منتجاتك من الإعدادات.</p>{(error||flowError)&&<p role="alert" className="form-error">{error||'ما گدرنا نكمّل تسجيل Google. جرّب مرة ثانية.'}</p>}</section>;
+  return <section className="cloud-login-card"><div className="cloud-login-mark">د</div><h1>ديوني</h1><p>حسابات محلك، محفوظة إلك.</p><button className="primary-button" disabled={isLoading||connecting} onClick={async()=>{setError('');setConnecting(true);try{const result=await signIn({redirectTo:location.origin+location.pathname});if(result.status!=='redirect')setError('ما گدرنا نبدي تسجيل Google.');}catch(e){setError(message(e));}finally{setConnecting(false);}}}>{isLoading||connecting?'دا نتصل…':'ادخل بحساب Google'}</button><p className="note">بعد الدخول نفتح إذن درايف بنفس إيميلك، حتى تنحفظ صور محلك بحسابك.</p>{(error||flowError)&&<p role="alert" className="form-error">{error||'ما گدرنا نكمّل تسجيل Google. جرّب مرة ثانية.'}</p>}</section>;
 }
 
 const Cloud={
   enabled:true,
-  async start(options:any){hooks=options;uiDefaults=structuredClone(hooks.read().ui);document.body.classList.add('cloud-locked');const root=document.createElement('div');root.id='cloud-auth-root';document.body.append(root);createRoot(root).render(<ConvexAuthProvider client={client} storageNamespace={'deyoni:'+__CONVEX_URL__} api={{refreshSession:api.auth.refreshSession,signOut:api.auth.signOut,isAuthenticated:api.auth.isAuthenticated}}><Auth/></ConvexAuthProvider>);},
+  async start(options:any){listenForPurchasePush().catch(()=>{});hooks=options;uiDefaults=structuredClone(hooks.read().ui);document.body.classList.add('cloud-locked');const root=document.createElement('div');root.id='cloud-auth-root';document.body.append(root);createRoot(root).render(<ConvexAuthProvider client={client} storageNamespace={'deyoni:'+__CONVEX_URL__} api={{refreshSession:api.auth.refreshSession,signOut:api.auth.signOut,isAuthenticated:api.auth.isAuthenticated}}><Auth/></ConvexAuthProvider>);},
   saveUI(){return true;},
   isReady(){return ready;},
+  async bannerList(){return client.query(api.banners.list,{});},
+  async bannerImage(id:any){return client.action(api.banners.image,{id});},
+  async bannerRemove(id:any){return client.action(api.banners.remove,{id});},
+  async bannerUpload(dataUrl:string){return client.action(api.banners.upload,{dataUrl});},
+  async compressBanner(file:File){if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12*1024*1024)throw Error('اختار صورة JPG أو PNG أو WebP أصغر من ١٢ ميغابايت.');const image=await createImageBitmap(file);try{const canvas=document.createElement('canvas');canvas.width=1410;canvas.height=600;const scale=Math.max(canvas.width/image.width,canvas.height/image.height),w=image.width*scale,h=image.height*scale;canvas.getContext('2d')!.drawImage(image,(canvas.width-w)/2,(canvas.height-h)/2,w,h);for(const quality of [.88,.8,.7,.6]){const data=canvas.toDataURL('image/webp',quality);if(!data.startsWith('data:image/webp;'))throw Error('حدّث المتصفح حتى يدعم WebP.');if(data.length<400000)return data;}throw Error('الصورة ثقيلة. اختار صورة أبسط.');}finally{image.close();}},
   async portalSettings(){return client.query(api.customerPortal.merchantSettings,{});},
   async savePortalSettings(data:any){return client.mutation(api.customerPortal.saveSettings,data);},
   async customerAccess(customerId:string,reset=false){return client.action(api.customerPortal.merchantAccess,{customerId,reset});},
@@ -67,15 +93,15 @@ const Cloud={
     hooks.write(next);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';
   },
   async compressWebP(file:File){
-    if(!drive.connected)throw Error('اربط Google Drive من الإعدادات قبل رفع الصور.');
+    if(!drive.connected)throw Error('كمّل ربط درايف من شاشة الدخول قبل رفع الصور.');
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('اختار صورة JPG أو PNG أو WebP أصغر من 10 ميغابايت.');
     const image=await createImageBitmap(file);let data='';try{for(const size of [960,800,640]){const factor=Math.min(1,size/Math.max(image.width,image.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*factor));canvas.height=Math.max(1,Math.round(image.height*factor));canvas.getContext('2d')!.drawImage(image,0,0,canvas.width,canvas.height);data=canvas.toDataURL('image/webp',.85);if(data.length<=210000)break;}}finally{image.close();}
     if(data.length>210000)throw Error('ما گدرنا نقلّل حجم الصورة.');const result=await client.action(api.drive.upload,{dataUrl:data});uploads.set(data,result.fileId);images.set(result.fileId,data);return data;
   },
-  panel(){return `<section class="card settings-card cloud-account-card">${'<div class="card-head"><div><h2>حساب المحل وصور المنتجات</h2><p>'+escapeHtml(user?.email||'')+'</p></div></div>'}<p class="backup-description">${drive.connected?'Google Drive مربوط. صور منتجاتك تنحفظ بدرايفك.':'اربط Google Drive حتى تحفظ صور منتجاتك بحسابك.'}</p><div class="backup-actions"><button class="outline-button" data-cloud-action="drive">${drive.connected?'إعادة ربط Google Drive':'ربط Google Drive'}</button><button class="outline-button" data-cloud-action="logout">اطلع من الحساب</button></div></section>`;},
+  panel(){return `<section class="card settings-card cloud-account-card"><div class="card-head"><div><h2>حساب المحل</h2><p>${escapeHtml(user?.email||'')}</p></div></div><p class="backup-description">درايف مربوط بنفس حسابك. صور المنتجات والوصولات تنحفظ بدرايفك.</p><div class="backup-actions"><button class="outline-button" data-cloud-action="logout">اطلع من الحساب</button></div></section>`;},
   async prepareAccountReset(){if(!ready)throw Error('ادخل لحسابك بالأول.');const s=await client.query(api.store.snapshot,{});return {data:s!.data,revision:s!.revision};},
   async resetAccounts(prepared:any){if(prepared.revision!==revision)throw Error('تغيّرت الحسابات. نزّل نسخة جديدة.');await Cloud.commit((data:any)=>BackupData.resetAccounts(data));},
   async changeAdminPassword(){return {success:false,message:'حسابك يدخل عن طريق Google. إدارة كلمة السر من حساب Google.'};},
 };
 (window as any).Cloud=Cloud;
-document.addEventListener('click',async(event)=>{const button=(event.target as Element).closest('[data-cloud-action]') as HTMLButtonElement|null;if(!button)return;button.disabled=true;try{if(button.dataset.cloudAction==='drive'){const redirect=location.origin+location.pathname;location.assign(await client.action(api.drive.start,{redirect}));}if(button.dataset.cloudAction==='logout')await signOutAction?.();}catch(e){toast(message(e));}finally{button.disabled=false;}});
+document.addEventListener('click',async(event)=>{const button=(event.target as Element).closest('[data-cloud-action]') as HTMLButtonElement|null;if(!button)return;button.disabled=true;try{if(button.dataset.cloudAction==='logout')await signOutAction?.();}catch(e){toast(message(e));}finally{button.disabled=false;}});

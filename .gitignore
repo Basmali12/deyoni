@@ -5,3 +5,5 @@ node_modules/
 convex/_generated/
 __pycache__/
 *.pyc
+qa-push/
+firebase-debug.log*
