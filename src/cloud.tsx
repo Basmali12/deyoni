@@ -4,6 +4,7 @@ import {ConvexReactClient,useConvexAuth} from 'convex/react';
 import {ConvexAuthProvider,useAuthActions} from '@convex-dev/auth/react';
 import {useSignInWithGoogle,useOauth} from '@convex-dev/auth/methods/google/react';
 import {api} from '../convex/_generated/api';
+import {patchMerchantPhoto} from './merchant-photos';
 import {listenForPurchasePush} from './push-client';
 
 declare const escapeHtml:(s:any)=>string;
@@ -20,15 +21,17 @@ let hooks:any,user:any=null,revision=-1,ready=false,signOutAction:any,drive:any=
 const images=new Map<string,string>(),uploads=new Map<string,string>();
 const message=(e:any)=>typeof e?.data==='string'?e.data:(e?.message||'ما گدرنا نتصل. جرّب مرة ثانية.');
 function decorate(data:any){const copy=structuredClone(data);copy.ui={...uiDefaults,...hooks.read().ui};copy.cart=hooks.read().cart;copy.drafts=hooks.read().drafts;return copy;}
-async function hydrate(data:any){for(const p of data.products??[]){if(!p.imageStorageId||images.has(p.imageStorageId))continue;try{const image=await client.action(api.drive.image,{fileId:p.imageStorageId});images.set(p.imageStorageId,image);uploads.set(image,p.imageStorageId);if(!document.querySelector('dialog[open]'))render();}catch{/* Keep the product usable when Drive is unavailable. */}}}
-function installSnapshot(snapshot:any){if(!snapshot||document.querySelector('dialog[open]'))return;revision=snapshot.revision;ready=true;hooks.write(decorate(snapshot.data));hydrate(snapshot.data);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';}
+let photoGeneration=0;
+const pendingPhotos=new Map<string,Promise<string>>();
+async function hydrate(data:any){const generation=photoGeneration;for(const p of data.products??[]){if(generation!==photoGeneration)return;const id=p.imageStorageId;if(!id||images.has(id))continue;let pending=pendingPhotos.get(id);if(!pending){pending=client.action(api.drive.image,{fileId:id});pendingPhotos.set(id,pending);}try{const image=await pending;if(generation!==photoGeneration)return;if(!images.has(id)){images.set(id,image);uploads.set(image,id);patchMerchantPhoto(id,image);}}catch{/* Keep the product usable when Drive is unavailable. */}finally{if(pendingPhotos.get(id)===pending)pendingPhotos.delete(id);}}}
+function installSnapshot(snapshot:any){if(!snapshot||document.querySelector('dialog[open]')||(ready&&snapshot.revision<=revision))return;revision=snapshot.revision;ready=true;hooks.write(decorate(snapshot.data));hydrate(snapshot.data);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';}
 function Auth(){
   const {isLoading,isAuthenticated}=useConvexAuth();const {signIn}=useSignInWithGoogle(api.auth);const {flowError}=useOauth();const {signOut}=useAuthActions();const [error,setError]=useState('');const [connecting,setConnecting]=useState(false);
   const [needsDrive,setNeedsDrive]=useState(false),[attempt,setAttempt]=useState(0);
   async function connectDrive(){setError('');setConnecting(true);try{location.assign(await client.action(api.drive.start,{redirect:location.origin+location.pathname}));}catch(e){setError(message(e));setConnecting(false);}}
   useEffect(()=>{signOutAction=signOut;},[signOut]);
   useEffect(()=>{
-    let active=true;unsubscribe?.();ready=false;revision=-1;
+    let active=true;photoGeneration++;pendingPhotos.clear();unsubscribe?.();ready=false;revision=-1;
     document.body.classList.toggle('cloud-locked',!isAuthenticated);
     if(!isAuthenticated){user=null;drive={connected:false};setNeedsDrive(false);images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();CustomerPortal.reset();BannerSettings.reset();hooks.clear();return;}
     document.body.classList.add('cloud-locked');
@@ -48,7 +51,7 @@ function Auth(){
       await client.mutation(api.store.initialize,{});const snapshot=await client.query(api.store.snapshot,{});if(!active)return;
       installSnapshot(snapshot);const watch=client.watchQuery(api.store.snapshot,{});unsubscribe=watch.onUpdate(()=>{try{installSnapshot(watch.localQueryResult());}catch{toast('المزامنة ما كملت. تأكد من النت وجرب.');}});setError('');document.body.classList.remove('cloud-locked');
     }catch(e){if(active){document.body.classList.add('cloud-locked');setConnecting(false);setError(message(e));}}})();
-    return()=>{active=false;unsubscribe?.();};
+    return()=>{active=false;photoGeneration++;pendingPhotos.clear();unsubscribe?.();};
   },[isAuthenticated,attempt]);
   if(isAuthenticated&&needsDrive)return <section className="cloud-login-card"><div className="cloud-login-mark">د</div><h1>نربط صور محلك</h1><p>نحفظ صور المنتجات والوصولات بدرايفك، على نفس إيميل دخولك.</p><p className="drive-account" dir="ltr">{user?.email}</p><button className="primary-button" disabled={connecting} onClick={connectDrive}>{connecting?'دا نفتح إذن Google…':'كمّل ربط درايف'}</button>{error&&<p role="alert" className="form-error">{error}</p>}<button className="outline-button" disabled={connecting} onClick={()=>signOut()}>ادخل بحساب ثاني</button></section>;
   if(isAuthenticated&&error)return <section className="cloud-login-card"><h1>ما كمل فتح المحل</h1><p role="alert" className="form-error">{error}</p><button className="primary-button" onClick={()=>{setError('');setAttempt(n=>n+1);}}>جرّب مرة ثانية</button><button className="outline-button" onClick={()=>signOut()}>اطلع من الحساب</button></section>;

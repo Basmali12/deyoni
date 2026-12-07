@@ -4,9 +4,9 @@ import React,{act} from 'react';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {getFunctionName} from 'convex/server';
 
-const mock=vi.hoisted(()=>({query:vi.fn(),action:vi.fn(),mutation:vi.fn(),signOut:vi.fn(),roots:[] as any[],authenticated:true,watch:vi.fn(()=>()=>{})}));
+const mock=vi.hoisted(()=>({query:vi.fn(),action:vi.fn(),mutation:vi.fn(),signOut:vi.fn(),roots:[] as any[],authenticated:true,snapshot:undefined as any,watch:vi.fn(()=>()=>{})}));
 vi.mock('../src/push-client',()=>({listenForPurchasePush:async()=>()=>{}}));
-vi.mock('convex/react',()=>({ConvexReactClient:class{query=mock.query;action=mock.action;mutation=mock.mutation;watchQuery(){return {onUpdate:mock.watch};}},useConvexAuth:()=>({isAuthenticated:mock.authenticated,isLoading:false})}));
+vi.mock('convex/react',()=>({ConvexReactClient:class{query=mock.query;action=mock.action;mutation=mock.mutation;watchQuery(){return {onUpdate:mock.watch,localQueryResult:()=>mock.snapshot};}},useConvexAuth:()=>({isAuthenticated:mock.authenticated,isLoading:false})}));
 vi.mock('@convex-dev/auth/react',()=>({ConvexAuthProvider:({children}:any)=>children,useAuthActions:()=>({signOut:mock.signOut})}));
 vi.mock('@convex-dev/auth/methods/google/react',()=>({useSignInWithGoogle:()=>({signIn:vi.fn()}),useOauth:()=>({flowError:null})}));
 vi.mock('react-dom/client',async()=>{const actual=await vi.importActual<any>('react-dom/client');return {createRoot:(el:any)=>{const root=actual.createRoot(el);mock.roots.push(root);return root;}};});
@@ -47,3 +47,7 @@ describe('Google followed by Drive onboarding',()=>{
  });
  it('does not request Drive before Google authentication',async()=>{mock.authenticated=false;await start();expect(mock.query).not.toHaveBeenCalled();expect(assign).not.toHaveBeenCalled();expect(document.body.textContent).toContain('ادخل بحساب Google');});
 });
+
+it('loads merchant photos without redrawing the whole page for every completed image',async()=>{const products=Array.from({length:12},(_,i)=>({id:'flash-product-'+i,name:'مادة '+i,imageStorageId:'flash-photo-'+i}));mock.query.mockImplementation(async(fn:any)=>getFunctionName(fn)==='users:current'?{email:'merchant@example.com'}:getFunctionName(fn)==='drive:status'?{connected:true}:{revision:17,data:{products}});mock.action.mockImplementation(async(fn:any,a:any)=>getFunctionName(fn)==='drive:image'?'data:image/webp;base64,'+a.fileId:true);await start();await vi.waitFor(()=>expect(mock.action.mock.calls.filter(([fn])=>getFunctionName(fn)==='drive:image')).toHaveLength(12));expect(render).not.toHaveBeenCalled();});
+
+it('deduplicates concurrent photo hydration and ignores repeated snapshots at the same revision',async()=>{const products=[{id:'pending-product',imageStorageId:'pending-photo'}];mock.snapshot={revision:30,data:{products}};mock.query.mockImplementation(async(fn:any)=>getFunctionName(fn)==='users:current'?{email:'merchant@example.com'}:getFunctionName(fn)==='drive:status'?{connected:true}:mock.snapshot);let complete!:(value:string)=>void;const pending=new Promise<string>(resolve=>complete=resolve);mock.action.mockImplementation(async(fn:any)=>getFunctionName(fn)==='drive:image'?pending:true);const write=vi.fn();await act(async()=>cloud.start({read:()=>({ui:{},cart:[],drafts:{}}),write,clear:vi.fn()}));const callback=mock.watch.mock.calls.at(-1)![0] as unknown as ()=>void;await act(async()=>callback());expect(write).toHaveBeenCalledTimes(1);mock.snapshot={revision:31,data:{products}};await act(async()=>callback());expect(write).toHaveBeenCalledTimes(2);expect(mock.action.mock.calls.filter(([fn])=>getFunctionName(fn)==='drive:image')).toHaveLength(1);await act(async()=>complete('data:image/webp;base64,ready'));expect(cloud.photo(products[0])).toBe('data:image/webp;base64,ready');expect(render).not.toHaveBeenCalled();});
