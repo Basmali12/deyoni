@@ -1,5 +1,5 @@
 """Private server-to-server bridge. Each merchant gets an isolated WAHA Core container."""
-import base64,hashlib,hmac,json,os,secrets,subprocess,threading,time,urllib.request,urllib.error
+import re,base64,hashlib,hmac,json,os,secrets,subprocess,threading,time,urllib.request,urllib.error
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
@@ -13,7 +13,11 @@ def command(*args):return subprocess.run(args,check=True,text=True,capture_outpu
 def write_json(path,value):
     temp=path.with_suffix('.tmp');temp.write_text(json.dumps(value));temp.chmod(0o600);temp.replace(path)
 def phone(value):
-    n=str(value)
+    n=str(value).strip().translate(str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹','01234567890123456789'))
+    n=re.sub(r'[\s()+-]','',n)
+    if n.startswith('00'):n=n[2:]
+    if re.fullmatch(r'07\d{9}',n):n='964'+n[1:]
+    elif re.fullmatch(r'7\d{9}',n):n='964'+n
     if not n.isascii() or not n.isdigit() or not 8<=len(n)<=15 or n.startswith('0'):raise ValueError('رقم الهاتف غير صحيح.')
     return n
 def config(tenant):
@@ -67,7 +71,7 @@ def provision(tenant,number):
         except urllib.error.HTTPError as error:
             if error.code not in (409,422):raise
             upstream(tenant,'/api/sessions/default/start','POST',{})
-    elif status['status']=='FAILED':
+    elif status['status'] in ('FAILED','SCAN_QR_CODE'):
         upstream(tenant,'/api/sessions/default/restart','POST',{})
     return state(tenant)
 def send(tenant,data,receipt=False):

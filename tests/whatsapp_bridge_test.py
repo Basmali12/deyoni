@@ -15,6 +15,15 @@ class BridgeTests(unittest.TestCase):
   with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'FAILED','phone':None}),patch.object(bridge,'provision',return_value={'status':'STARTING','phone':None}) as provision,patch.object(bridge,'upstream') as upstream:
    self.assertEqual(bridge.handle('tenant','qr',{})['status'],'STARTING')
    provision.assert_called_once_with('tenant','9647701234567');upstream.assert_not_called()
+ def test_iraqi_phone_formats_match(self):
+  for value in ['7773307755','07773307755','+9647773307755','009647773307755','٧٧٧٣٣٠٧٧٥٥']:
+   self.assertEqual(bridge.phone(value),'9647773307755')
+ def test_activation_refreshes_an_existing_qr_session(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   root=Path(tmp);d=root/'tenant';d.mkdir();bridge.write_json(d/'config.json',{'phone':'9647701234567','attempts':{}})
+   with patch.object(bridge,'ROOT',root),patch.object(bridge,'inspect',return_value={'State':{'Running':True}}),patch.object(bridge,'state',side_effect=[{'status':'SCAN_QR_CODE','phone':None},{'status':'STARTING','phone':None}]),patch.object(bridge,'upstream',return_value={}) as call:
+    self.assertEqual(bridge.provision('tenant','9647701234567')['status'],'STARTING')
+    call.assert_called_once_with('tenant','/api/sessions/default/restart','POST',{})
  def test_duplicate_requests_are_not_resent(self):
   with tempfile.TemporaryDirectory(dir='tests') as tmp:
    root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})

@@ -8,7 +8,7 @@ import {quotaInfo,reserveQuota,releaseQuota} from './whatsappQuota';
 
 const GAP=180000,LEASE=90000;
 const config=(ctx:any,user:any)=>ctx.db.query('whatsapp').withIndex('by_owner',(q:any)=>q.eq('owner',user)).unique();
-function phone(value:any){let n=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);return /^[1-9]\d{7,14}$/.test(n)?n:null;}
+function phone(value:any){let n=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);else if(/^7\d{9}$/.test(n))n='964'+n;return /^[1-9]\d{7,14}$/.test(n)?n:null;}
 
 // A token makes superseded scheduled actions harmless. Scheduling is atomic with writes.
 async function wake(ctx:any,user:any,at:number){

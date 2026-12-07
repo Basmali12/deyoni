@@ -3,7 +3,7 @@ import {v,ConvexError} from 'convex/values';
 import {owner} from './store';
 import {internal} from './_generated/api';
 
-export function normalizePhone(value:string){let n=value.trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);if(!/^[1-9]\d{7,14}$/.test(n))throw new ConvexError('اكتب رقم صحيح ويا رمز الدولة، مثل +9647XXXXXXXXX.');return n;}
+export function normalizePhone(value:string){let n=value.trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);else if(/^7\d{9}$/.test(n))n='964'+n;if(!/^[1-9]\d{7,14}$/.test(n))throw new ConvexError('اكتب رقم صحيح ويا رمز الدولة، مثل +9647XXXXXXXXX.');return n;}
 async function bridge(ctx:any,operation:string,data:any={}):Promise<any>{
   const merchant=await owner(ctx),base=process.env.WHATSAPP_BRIDGE_URL?.trim(),secret=process.env.WHATSAPP_BRIDGE_SECRET?.trim();
   if(!base||!secret)throw new ConvexError('خدمة واتساب غير مهيأة لهذا الإصدار بعد.');
