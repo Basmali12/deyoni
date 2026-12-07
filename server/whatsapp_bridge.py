@@ -154,6 +154,10 @@ def send(tenant,data,receipt=False):
         write_json(attempt_file,outcome);return outcome
 
 def handle(tenant,operation,data):
+    if operation=='metrics':
+        path=ROOT.parent/'telemetry.json'
+        if not path.exists():raise ValueError('قياسات السيرفر بعد ما تجهّزت.')
+        return json.loads(path.read_text())
     directory,c=config(tenant)
     if operation=='status':return state(tenant)
     if operation=='activate':return (fresh_link if data.get('relink') is True else provision)(tenant,phone(data.get('phone')))

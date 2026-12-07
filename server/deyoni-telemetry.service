@@ -1,0 +1,16 @@
+[Unit]
+Description=Deyoni read-only host and WhatsApp resource monitor
+After=docker.service network-online.target
+Requires=docker.service
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/deyoni-whatsapp
+ExecStart=/usr/bin/python3 /opt/deyoni-whatsapp/telemetry.py
+Restart=on-failure
+RestartSec=10
+MemoryMax=128M
+CPUQuota=10%
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target

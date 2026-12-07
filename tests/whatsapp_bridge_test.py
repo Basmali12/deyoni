@@ -68,6 +68,11 @@ class BridgeTests(unittest.TestCase):
  def test_explicit_relink_does_not_log_out_working_session(self):
   with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'WORKING','phone':'9647701234567'}),patch.object(bridge,'upstream') as call,patch.object(bridge,'provision',return_value={'status':'WORKING','phone':'9647701234567'}):
    self.assertEqual(bridge.fresh_link('tenant','9647701234567')['status'],'WORKING');call.assert_not_called()
+ def test_metrics_reads_only_sanitized_cached_snapshot(self):
+  with tempfile.TemporaryDirectory(dir='tests') as tmp:
+   base=Path(tmp);snapshot={'connectedNumbers':1,'connectedSessions':1,'hostCpuPercent':5.0};bridge.write_json(base/'telemetry.json',snapshot)
+   with patch.object(bridge,'ROOT',base/'tenants'),patch.object(bridge,'config') as config,patch.object(bridge,'upstream') as upstream:
+    self.assertEqual(bridge.handle('tenant','metrics',{}),snapshot);config.assert_not_called();upstream.assert_not_called()
  def test_duplicate_requests_are_not_resent(self):
   with tempfile.TemporaryDirectory(dir='tests') as tmp:
    root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
