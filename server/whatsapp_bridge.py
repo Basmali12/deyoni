@@ -50,7 +50,7 @@ def provision(tenant,number):
         for folder in ['sessions','media']:(directory/folder).mkdir(mode=0o700,exist_ok=True)
         c={'apiKey':secrets.token_hex(32),'password':secrets.token_hex(24),'phone':number,'attempts':{}}
         write_json(directory/'config.json',c)
-        env=directory/'.env';env.write_text('WAHA_API_KEY='+c['apiKey']+'\nWAHA_DASHBOARD_USERNAME=admin\nWAHA_DASHBOARD_PASSWORD='+c['password']+'\nWHATSAPP_SWAGGER_USERNAME=admin\nWHATSAPP_SWAGGER_PASSWORD='+c['password']+'\nWHATSAPP_DEFAULT_ENGINE=NOWEB\nWAHA_PRINT_QR=False\n');env.chmod(0o600)
+        env=directory/'.env';env.write_text('WAHA_API_KEY='+c['apiKey']+'\nWAHA_DASHBOARD_USERNAME=admin\nWAHA_DASHBOARD_PASSWORD='+c['password']+'\nWHATSAPP_SWAGGER_USERNAME=admin\nWHATSAPP_SWAGGER_PASSWORD='+c['password']+'\nWHATSAPP_DEFAULT_ENGINE=NOWEB\nWAHA_PRINT_QR=False\nWAHA_NOWEB_WA_VERSION=auto-web\n');env.chmod(0o600)
     info=inspect(name)
     if not info:
         command('docker','run','-d','--name',name,'--label','deyoni.managed=true','--restart','unless-stopped','--memory','1g','--memory-swap','1g','--cpus','0.75','--pids-limit','512','--shm-size','256m','--log-opt','max-size=10m','--log-opt','max-file=3','--env-file',str(directory/'.env'),'-v',str(directory/c.get('sessionFolder','sessions'))+':/app/.sessions','-v',str(directory/'media')+':/app/.media',IMAGE)
@@ -113,6 +113,8 @@ def handle(tenant,operation,data):
     if operation in ('test','receipt'):return send(tenant,data,operation=='receipt')
     current=state(tenant)
     if operation in ('pair','qr'):
+        if operation=='qr' and c and current['status'] in ('FAILED','STOPPED'):
+            current=provision(tenant,c['phone'])
         if current['status']!='SCAN_QR_CODE':return current
         if operation=='pair':return upstream(tenant,'/api/default/auth/request-code','POST',{'phoneNumber':phone(data.get('phone'))})
         return {'qr':'data:image/png;base64,'+base64.b64encode(upstream(tenant,'/api/default/auth/qr?format=image',image=True)).decode()}

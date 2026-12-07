@@ -11,6 +11,10 @@ class BridgeTests(unittest.TestCase):
     self.assertEqual(bridge.provision(tenant,'9647701234567')['status'],'STARTING')
     call.assert_called_once_with(tenant,'/api/sessions/default/restart','POST',{})
     command.assert_not_called()
+ def test_qr_recovers_expired_session_without_erasing_data(self):
+  with patch.object(bridge,'config',return_value=(Path('.'),{'phone':'9647701234567'})),patch.object(bridge,'state',return_value={'status':'FAILED','phone':None}),patch.object(bridge,'provision',return_value={'status':'STARTING','phone':None}) as provision,patch.object(bridge,'upstream') as upstream:
+   self.assertEqual(bridge.handle('tenant','qr',{})['status'],'STARTING')
+   provision.assert_called_once_with('tenant','9647701234567');upstream.assert_not_called()
  def test_duplicate_requests_are_not_resent(self):
   with tempfile.TemporaryDirectory(dir='tests') as tmp:
    root=Path(tmp);tenant='tenant';d=root/tenant;d.mkdir();bridge.write_json(d/'config.json',{'apiKey':'test','phone':'9647701234567','attempts':{}})
