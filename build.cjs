@@ -10,9 +10,9 @@ esbuild.buildSync({entryPoints:['src/customer-worker.ts'],bundle:true,outfile:'c
 
 const version=require('./package.json').version;
 const crypto=require('node:crypto');
-const releaseFiles=['app-update.js','customer-sw.js','styles.css','theme.css','cloud.css','customer.css',...fs.readdirSync('assets').filter(f=>f.endsWith('.webp')).map(f=>'assets/'+f),...fs.readdirSync('.').filter(f=>f.endsWith('.js'))].filter((v,i,a)=>a.indexOf(v)===i).sort();
+const releaseFiles=['app-update.js','customer-sw.js','styles.css','theme.css','cloud.css','customer.css','admin.css',...fs.readdirSync('assets').filter(f=>f.endsWith('.webp')).map(f=>'assets/'+f),...fs.readdirSync('.').filter(f=>f.endsWith('.js'))].filter((v,i,a)=>a.indexOf(v)===i).sort();
 const hash=crypto.createHash('sha256').update(version);for(const file of releaseFiles)hash.update(fs.readFileSync(file));const build=hash.digest('hex').slice(0,12);
 fs.writeFileSync('version.json',JSON.stringify({version,build})+'\n');
-for(const name of ['index.html','customer.html','admin.html']){let html=fs.readFileSync(name,'utf8');html=html.replace(/name="app-version" content="[^"]*"/,'name="app-version" content="'+version+'"').replace(/name="app-build" content="[^"]*"/,'name="app-build" content="'+build+'"').replace(/\?v=[0-9a-z.-]+/g,'?v='+version+'-'+build);fs.writeFileSync(name,html);}
+for(const name of ['index.html','customer.html','admin/index.html']){let html=fs.readFileSync(name,'utf8');html=html.replace(/name="app-version" content="[^"]*"/,'name="app-version" content="'+version+'"').replace(/name="app-build" content="[^"]*"/,'name="app-build" content="'+build+'"').replace(/\?v=[0-9a-z.-]+/g,'?v='+version+'-'+build);fs.writeFileSync(name,html);}
 
 require('./build-apps.cjs');
