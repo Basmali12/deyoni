@@ -5,6 +5,7 @@ import {ConvexAuthProvider,useAuthActions} from '@convex-dev/auth/react';
 import {useSignInWithGoogle,useOauth} from '@convex-dev/auth/methods/google/react';
 import {api} from '../convex/_generated/api';
 import {patchMerchantPhoto} from './merchant-photos';
+import {cachedMerchant,clearMerchantCache} from './merchant-cache';
 import {listenForPurchasePush} from './push-client';
 
 declare const escapeHtml:(s:any)=>string;
@@ -21,26 +22,27 @@ let hooks:any,user:any=null,revision=-1,ready=false,signOutAction:any,drive:any=
 const images=new Map<string,string>(),uploads=new Map<string,string>();
 const message=(e:any)=>typeof e?.data==='string'?e.data:(e?.message||'ما گدرنا نتصل. جرّب مرة ثانية.');
 function decorate(data:any){const copy=structuredClone(data);copy.ui={...uiDefaults,...hooks.read().ui};copy.cart=hooks.read().cart;copy.drafts=hooks.read().drafts;return copy;}
-let photoGeneration=0;
+let photoGeneration=0,cacheScope="";
 const pendingPhotos=new Map<string,Promise<string>>();
-async function hydrate(data:any){const generation=photoGeneration;for(const p of data.products??[]){if(generation!==photoGeneration)return;const id=p.imageStorageId;if(!id||images.has(id))continue;let pending=pendingPhotos.get(id);if(!pending){pending=client.action(api.drive.image,{fileId:id});pendingPhotos.set(id,pending);}try{const image=await pending;if(generation!==photoGeneration)return;if(!images.has(id)){images.set(id,image);uploads.set(image,id);patchMerchantPhoto(id,image);}}catch{/* Keep the product usable when Drive is unavailable. */}finally{if(pendingPhotos.get(id)===pending)pendingPhotos.delete(id);}}}
-function installSnapshot(snapshot:any){if(!snapshot||document.querySelector('dialog[open]')||(ready&&snapshot.revision<=revision))return;revision=snapshot.revision;ready=true;hooks.write(decorate(snapshot.data));hydrate(snapshot.data);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';}
+async function hydrate(data:any){const generation=photoGeneration;for(const p of data.products??[]){if(generation!==photoGeneration)return;const id=p.imageStorageId;if(!id||images.has(id))continue;let pending=pendingPhotos.get(id);if(!pending){pending=(async()=>{const scope=cacheScope,cached=await cachedMerchant(scope,"photo:"+id);if(cached)return cached;const image=await client.action(api.drive.image,{fileId:id});if(generation===photoGeneration)await cachedMerchant(scope,"photo:"+id,image);return image;})();pendingPhotos.set(id,pending);}try{const image=await pending;if(generation!==photoGeneration)return;if(!images.has(id)){images.set(id,image);uploads.set(image,id);patchMerchantPhoto(id,image);}}catch{/* Keep the product usable when Drive is unavailable. */}finally{if(pendingPhotos.get(id)===pending)pendingPhotos.delete(id);}}}
+function installSnapshot(snapshot:any){if(!snapshot||document.querySelector('dialog[open]')||(ready&&snapshot.revision<=revision))return;const changed=revision!==snapshot.revision;revision=snapshot.revision;ready=true;if(changed)hooks.write(decorate(snapshot.data));void cachedMerchant(cacheScope,"snapshot",snapshot);hydrate(snapshot.data);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';}
 function Auth(){
   const {isLoading,isAuthenticated}=useConvexAuth();const {signIn}=useSignInWithGoogle(api.auth);const {flowError}=useOauth();const {signOut}=useAuthActions();const [error,setError]=useState('');const [connecting,setConnecting]=useState(false);
   const [needsDrive,setNeedsDrive]=useState(false),[attempt,setAttempt]=useState(0);
   async function connectDrive(){setError('');setConnecting(true);try{location.assign(await client.action(api.drive.start,{redirect:location.origin+location.pathname}));}catch(e){setError(message(e));setConnecting(false);}}
   useEffect(()=>{signOutAction=signOut;},[signOut]);
   useEffect(()=>{
-    let active=true;photoGeneration++;pendingPhotos.clear();unsubscribe?.();ready=false;revision=-1;
+    if(isLoading)return;let active=true;photoGeneration++;pendingPhotos.clear();unsubscribe?.();ready=false;revision=-1;
     document.body.classList.toggle('cloud-locked',!isAuthenticated);
-    if(!isAuthenticated){user=null;drive={connected:false};setNeedsDrive(false);images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();CustomerPortal.reset();BannerSettings.reset();hooks.clear();return;}
+    if(!isAuthenticated){void clearMerchantCache(cacheScope);cacheScope="";user=null;drive={connected:false};setNeedsDrive(false);images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();CustomerPortal.reset();BannerSettings.reset();hooks.clear();return;}
     document.body.classList.add('cloud-locked');
     (async()=>{try{
-      const account=await client.query(api.users.current,{});if(!active)return;user=account;
+      const account=await client.query(api.users.current,{});if(!active)return;if(!account)throw Error("ما كمل التحقق من حسابك.");user=account;cacheScope=account.id?__CONVEX_URL__+"|"+account.id:"";
       const connection=await client.query(api.drive.status,{});if(!active)return;drive=connection;
+      if(drive.connected){const cached=await cachedMerchant(cacheScope,"snapshot");if(!active)return;if(cached?.data&&Number.isSafeInteger(cached.revision)){revision=cached.revision;hooks.write(decorate(cached.data));document.body.classList.remove("cloud-locked");document.querySelector("#save-state span")!.textContent="دا نحدّث الحسابات…";hydrate(cached.data);}}
       const url=new URL(location.href),result=url.searchParams.get('drive');
       if(result){url.searchParams.delete('drive');history.replaceState(null,'',url);}
-      if(!drive.connected){
+      if(!drive.connected){document.body.classList.add("cloud-locked");
         setNeedsDrive(true);
         if(result==='failed'){setError('ربط درايف ما كمل. وافق على صلاحية الملفات وبنفس الإيميل حتى نفتح محلك.');return;}
         setConnecting(true);const next=await client.action(api.drive.start,{redirect:location.origin+location.pathname});if(active)location.assign(next);return;
@@ -52,7 +54,7 @@ function Auth(){
       installSnapshot(snapshot);const watch=client.watchQuery(api.store.snapshot,{});unsubscribe=watch.onUpdate(()=>{try{installSnapshot(watch.localQueryResult());}catch{toast('المزامنة ما كملت. تأكد من النت وجرب.');}});setError('');document.body.classList.remove('cloud-locked');
     }catch(e){if(active){document.body.classList.add('cloud-locked');setConnecting(false);setError(message(e));}}})();
     return()=>{active=false;photoGeneration++;pendingPhotos.clear();unsubscribe?.();};
-  },[isAuthenticated,attempt]);
+  },[isLoading,isAuthenticated,attempt]);
   if(isAuthenticated&&needsDrive)return <section className="cloud-login-card"><div className="cloud-login-mark">د</div><h1>نربط صور محلك</h1><p>نحفظ صور المنتجات والوصولات بدرايفك، على نفس إيميل دخولك.</p><p className="drive-account" dir="ltr">{user?.email}</p><button className="primary-button" disabled={connecting} onClick={connectDrive}>{connecting?'دا نفتح إذن Google…':'كمّل ربط درايف'}</button>{error&&<p role="alert" className="form-error">{error}</p>}<button className="outline-button" disabled={connecting} onClick={()=>signOut()}>ادخل بحساب ثاني</button></section>;
   if(isAuthenticated&&error)return <section className="cloud-login-card"><h1>ما كمل فتح المحل</h1><p role="alert" className="form-error">{error}</p><button className="primary-button" onClick={()=>{setError('');setAttempt(n=>n+1);}}>جرّب مرة ثانية</button><button className="outline-button" onClick={()=>signOut()}>اطلع من الحساب</button></section>;
   if(isAuthenticated&&!error)return <div className="cloud-login-card cloud-loading">دا نفتح حساب محلك…</div>;
@@ -93,7 +95,7 @@ const Cloud={
     const updated=await client.mutation(api.store.save,{expectedRevision:revision,data:sent,restore:!!options.replace});revision=updated;
     // Include customer reference numbers assigned by the server on the first save.
     try{const saved=await client.query(api.store.snapshot,{});if(saved?.revision===updated)next.customers=saved.data.customers;}catch{/* The mutation is already committed; a failed refresh must not trigger a duplicate save. */}
-    hooks.write(next);document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';
+    hooks.write(next);void cachedMerchant(cacheScope,'snapshot',{revision,data:{...next,cart:[],drafts:{}}});document.querySelector('#save-state span')!.textContent='محفوظ سحابياً';
   },
   async compressWebP(file:File){
     if(!drive.connected)throw Error('كمّل ربط درايف من شاشة الدخول قبل رفع الصور.');

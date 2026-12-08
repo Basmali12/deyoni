@@ -3,6 +3,8 @@
 import React,{act} from 'react';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {getFunctionName} from 'convex/server';
+import {IDBFactory} from 'fake-indexeddb';
+import {cachedMerchant} from '../src/merchant-cache';
 
 const mock=vi.hoisted(()=>({query:vi.fn(),action:vi.fn(),mutation:vi.fn(),signOut:vi.fn(),roots:[] as any[],authenticated:true,snapshot:undefined as any,watch:vi.fn(()=>()=>{})}));
 vi.mock('../src/push-client',()=>({listenForPurchasePush:async()=>()=>{}}));
@@ -27,6 +29,21 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await act(async()=>{for(const root of mock.roots.splice(0))root.unmount();});vi.unstubAllGlobals();});
 describe('Google followed by Drive onboarding',()=>{
+ it('reopens the verified account from local data and photos while sync is pending; writes stay blocked',async()=>{
+  vi.stubGlobal('indexedDB',new IDBFactory());
+  const snapshot={revision:7,data:{products:[{id:'p',imageStorageId:'saved-photo'}]}},scope='https://test.convex.cloud|own-user';
+  await cachedMerchant(scope,'snapshot',snapshot);await cachedMerchant(scope,'photo:saved-photo','data:image/webp;base64,cached');
+  let verify!:(v:boolean)=>void;const pending=new Promise(resolve=>verify=resolve);
+  mock.query.mockImplementation(async(fn:any)=>getFunctionName(fn)==='users:current'?{id:'own-user',email:'merchant@example.com'}:getFunctionName(fn)==='drive:status'?{connected:true}:snapshot);
+  mock.action.mockImplementation(async(fn:any)=>getFunctionName(fn)==='drive:verify'?pending:true);
+  const write=vi.fn();await act(async()=>cloud.start({read:()=>({ui:{},cart:[],drafts:{}}),write,clear:vi.fn()}));
+  await vi.waitFor(()=>expect(write).toHaveBeenCalledTimes(1));
+  expect(document.body.classList.contains('cloud-locked')).toBe(false);expect(cloud.isReady()).toBe(false);
+  await expect(cloud.commit(vi.fn())).rejects.toThrow('المزامنة');
+  await vi.waitFor(()=>expect(cloud.photo(snapshot.data.products[0])).toBe('data:image/webp;base64,cached'));
+  expect(mock.action.mock.calls.filter(([fn])=>getFunctionName(fn)==='drive:image')).toHaveLength(0);
+  await act(async()=>verify(true));await vi.waitFor(()=>expect(cloud.isReady()).toBe(true));expect(write).toHaveBeenCalledTimes(1);
+ });
  it('opens Drive consent immediately before allowing the cashier',async()=>{
   await start();expect(assign).toHaveBeenCalledWith('https://accounts.google.com/test');expect(mock.mutation).not.toHaveBeenCalled();expect(cloud.isReady()).toBe(false);expect(document.body.classList.contains('cloud-locked')).toBe(true);expect(document.body.textContent).toContain('merchant@example.com');
  });
