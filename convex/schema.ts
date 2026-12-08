@@ -2,6 +2,8 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
 export default defineSchema({
+  adminSessions:defineTable({owner:v.id('users'),tokenHash:v.string(),keyVersion:v.string(),expiresAt:v.number()}).index('by_token',['tokenHash']).index('by_expiry',['expiresAt']),
+  adminLoginAttempts:defineTable({key:v.string(),windowStart:v.number(),count:v.number()}).index('by_key',['key']),
   notificationUsage:defineTable({owner:v.id('users'),day:v.number(),used:v.number()}).index('by_owner',['owner']),
   subscriptions:defineTable({owner:v.id('users'),expiresAt:v.number(),updatedAt:v.number(),updatedBy:v.id('users')}).index('by_owner',['owner']).index('by_expiry',['expiresAt']),
   subscriptionActivations:defineTable({requestId:v.string(),owner:v.id('users'),months:v.number(),expiresAt:v.number(),admin:v.id('users'),createdAt:v.number()}).index('by_request',['requestId']),

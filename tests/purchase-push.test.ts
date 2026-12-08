@@ -1,3 +1,4 @@
+import {adminLogin} from './admin-fixture';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {convexTest} from 'convex-test';
 import core from '@convex-dev/auth/test';
@@ -27,9 +28,9 @@ it('caps free notifications at 25 purchases per Baghdad day, deduplicates device
  vi.setSystemTime(new Date('2026-12-08T21:00:00Z'));await purchase(t,m,'next-day');expect((await m.client.query(api.users.current,{})).notificationQuota.used).toBe(1);expect(await t.run(ctx=>ctx.db.query('notificationUsage').collect())).toHaveLength(1);expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toHaveLength(26);
 });
 it('immediately lifts the notification cap when admin activates a subscription and restores the free cap at expiry',async()=>{
- const t=setup(),m=await merchant(t),admin=await merchant(t,'Admin');vi.stubEnv('DEYONI_ADMIN_USER_ID',admin.owner);await subscribe(t,m);let s=await m.client.query(api.store.snapshot,{});s.data.products[0].quantity=100;await m.client.mutation(api.store.save,{expectedRevision:s.revision,data:s.data});
+ const t=setup(),m=await merchant(t),admin=await merchant(t,'Admin');const token=await adminLogin(t,admin.owner);await subscribe(t,m);let s=await m.client.query(api.store.snapshot,{});s.data.products[0].quantity=100;await m.client.mutation(api.store.save,{expectedRevision:s.revision,data:s.data});
  await t.run(ctx=>ctx.db.insert('notificationUsage',{owner:m.owner,day:Math.floor((Date.now()+3*3600000)/86400000),used:25}));await purchase(t,m,'free-limit');expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toHaveLength(0);
- const result=await admin.client.mutation(api.adminSubscriptions.activate,{accountId:m.owner,months:1,requestId:randomUUID()});expect((await m.client.query(api.users.current,{})).notificationQuota.unlimited).toBe(true);for(let i=0;i<26;i++)await purchase(t,m,'paid-'+i);expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toHaveLength(26);vi.setSystemTime(result.expiresAt);expect((await m.client.query(api.users.current,{})).notificationQuota.unlimited).toBe(false);
+ const result=await admin.client.mutation(api.adminSubscriptions.activate,{token,accountId:m.owner,months:1,requestId:randomUUID()});expect((await m.client.query(api.users.current,{})).notificationQuota.unlimited).toBe(true);for(let i=0;i<26;i++)await purchase(t,m,'paid-'+i);expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toHaveLength(26);vi.setSystemTime(result.expiresAt);expect((await m.client.query(api.users.current,{})).notificationQuota.unlimited).toBe(false);
 });
 it('creates one event per saved purchase and one delivery per consenting device, with no repeated event on edits',async()=>{
  const t=setup(),m=await merchant(t);await subscribe(t,m);await subscribe(t,m,'b'.repeat(32),'fcm-test-registration-token-B');const jobs=await purchase(t,m);expect(jobs).toHaveLength(2);expect(await t.run(ctx=>ctx.db.query('purchaseNotifications').collect())).toHaveLength(1);
