@@ -17,7 +17,7 @@ export const dispatch=internalAction({args:{id:v.id('pushDeliveries')},handler:a
  let result:'ACCEPTED'|'RETRY'|'UNREGISTERED'|'FAILED'='RETRY';
  try{
   const account=JSON.parse(process.env.FCM_SERVICE_ACCOUNT_JSON||'{}'),project=process.env.FCM_PROJECT_ID;
-  if(!project||account.project_id!==project||!account.client_email||!account.private_key)result='FAILED';
+  if(!project||account.project_id!==(process.env.FCM_SENDER_PROJECT_ID||project)||!account.client_email||!account.private_key)result='FAILED';
   else{
    const token=await accessToken(account),response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(project)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({message:{token:job.registrationToken,data:job.data,webpush:{headers:{TTL:'86400',Urgency:'high'}}}}),signal:AbortSignal.timeout(20000)});
    if(response.ok)result='ACCEPTED';else{const body=await response.json().catch(()=>({}));const unregistered=body.error?.details?.some((d:any)=>d['@type']==='type.googleapis.com/google.firebase.fcm.v1.FcmError'&&d.errorCode==='UNREGISTERED');result=unregistered?'UNREGISTERED':response.status===429||response.status>=500||response.status===401?'RETRY':'FAILED';if(response.status===401)cached=undefined;}
