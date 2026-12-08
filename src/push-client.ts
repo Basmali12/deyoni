@@ -20,6 +20,7 @@ export const PushClient={
   // user's click handler, including browsers with strict gesture requirements.
   if(!supported)throw Error('الإشعارات مو متاحة بهذا المتصفح. جرّب تثبّت التطبيق وافتحه من أيقونته.');
   const permission=ask?await Notification.requestPermission():Notification.permission;if(permission!=='granted')throw Error('الإشعارات بعد ما تفعّلت. تگدر تسمح إلها من إعدادات المتصفح.');
+  try{localStorage.setItem(installConsentKey(shop),'yes');}catch{}
   const registration=await navigator.serviceWorker.register('./customer-sw.js');await navigator.serviceWorker.ready;
   if(!registration.active)await new Promise<void>((resolve,reject)=>{const worker=registration.installing||registration.waiting;if(!worker)return reject(Error('PUSH_WORKER'));worker.addEventListener('statechange',()=>{if(worker.state==='activated')resolve();if(worker.state==='redundant')reject(Error('PUSH_WORKER'));});});
   const instance=await messaging();if(!instance)throw Error('الإشعارات مو متاحة بهذا المتصفح.');const registrationToken=await getToken(instance,{serviceWorkerRegistration:registration,vapidKey:__FIREBASE_VAPID__}),id=deviceId();
