@@ -4,6 +4,7 @@ import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {getFunctionName} from 'convex/server';
+vi.mock('../src/push-store',()=>({pushDiagnostic:async()=>null}));
 const sdk=vi.hoisted(()=>({supported:vi.fn(async()=>true),optedIn:vi.fn(async()=>false),enable:vi.fn(async(shop:any,token:any,register:any)=>{await register({shop,token,deviceId:'device-test',registrationToken:'registration-test'});(Notification as any).permission='granted';return true;}),adoptInstallConsent:vi.fn(async()=>{}),clear:vi.fn(async()=>{})}));
 vi.mock('../src/push-client',()=>({PushClient:sdk,deviceId:()=> 'device-test',listenForPurchasePush:async()=>()=>{}}));
 import {PurchaseNotifications} from '../src/PurchaseNotifications';
