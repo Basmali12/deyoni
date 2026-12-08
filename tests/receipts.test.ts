@@ -16,6 +16,7 @@ function setup(){
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.useRealTimers();});
 async function merchant(t:any,name='A',enabled=true,number='9647701234567'){
   const id=await t.run((ctx:any)=>ctx.db.insert('users',{name,email:name+'@example.com'}));
+  await t.run((ctx:any)=>ctx.db.insert('subscriptions',{owner:id,expiresAt:Date.now()+31536000000,updatedAt:Date.now(),updatedBy:id}));
   const session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:id});
   const client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});
   const snapshot=await client.query(api.store.snapshot,{});const data=snapshot.data;
@@ -93,6 +94,7 @@ describe('Automatic settlement receipts',()=>{
 
 it('requires explicit receipt opt-in before binding and preserves merchant opt-out',async()=>{
  const t=setup();const user=await t.run(ctx=>ctx.db.insert('users',{name:'New merchant'}));
+ await t.run(ctx=>ctx.db.query('subscriptions').withIndex('by_owner',q=>q.eq('owner',user)).unique().then(s=>s||ctx.db.insert('subscriptions',{owner:user,expiresAt:Date.now()+31536000000,updatedAt:Date.now(),updatedBy:user})));
  await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
  expect(await t.run(ctx=>ctx.db.query('whatsapp').withIndex('by_owner',q=>q.eq('owner',user)).unique())).toBeNull();
  await t.mutation(internal.receipts.configure,{user,enabled:true});await t.mutation(internal.receipts.enableAfterLink,{user,phone:'07701234567'});
@@ -133,7 +135,7 @@ it('keeps merchant registration open and blocks session creation until explicit 
  for(let i=0;i<15;i++){
   const id=await t.run(ctx=>ctx.db.insert('users',{name:'Signup '+i}));const session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:id});const client=t.withIdentity({subject:session});
   await client.mutation(api.store.initialize,{});expect(await client.query(api.store.snapshot,{})).not.toBeNull();
-  if(i===0){opted=client;
+  if(i===0){opted=client;await t.run(ctx=>ctx.db.insert('subscriptions',{owner:id,expiresAt:Date.now()+31536000000,updatedAt:Date.now(),updatedBy:id}));
    await expect(client.action(api.whatsapp.activate,{phone:'07701234567'})).rejects.toThrow('فعّل إرسال الوصولات');
    await expect(client.action(api.whatsapp.qr,{})).rejects.toThrow('فعّل إرسال الوصولات');
    expect(fetchSpy).not.toHaveBeenCalled();

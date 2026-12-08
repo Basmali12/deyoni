@@ -2,6 +2,9 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
 export default defineSchema({
+  notificationUsage:defineTable({owner:v.id('users'),day:v.number(),used:v.number()}).index('by_owner',['owner']),
+  subscriptions:defineTable({owner:v.id('users'),expiresAt:v.number(),updatedAt:v.number(),updatedBy:v.id('users')}).index('by_owner',['owner']).index('by_expiry',['expiresAt']),
+  subscriptionActivations:defineTable({requestId:v.string(),owner:v.id('users'),months:v.number(),expiresAt:v.number(),admin:v.id('users'),createdAt:v.number()}).index('by_request',['requestId']),
   pushDevices:defineTable({shop:v.id('stores'),customerId:v.string(),sessionId:v.id('customerSessions'),deviceId:v.string(),registrationToken:v.string(),tokenHash:v.string(),active:v.boolean(),expiresAt:v.number(),updatedAt:v.number()}).index('by_device',['shop','deviceId']).index('by_customer',['shop','customerId','active']).index('by_token',['shop','tokenHash']).index('by_session',['sessionId']).index('by_expiry',['expiresAt']),
   purchaseNotifications:defineTable({owner:v.id('users'),shop:v.id('stores'),customerId:v.string(),transactionId:v.string(),createdAt:v.number(),expiresAt:v.number()}).index('by_transaction',['shop','transactionId']).index('by_customer',['shop','customerId','createdAt']).index('by_expiry',['expiresAt']),
   pushDeliveries:defineTable({eventId:v.id('purchaseNotifications'),deviceId:v.id('pushDevices'),tokenHash:v.string(),status:v.union(v.literal('PENDING'),v.literal('SENDING'),v.literal('ACCEPTED'),v.literal('FAILED'),v.literal('CANCELED')),attempts:v.number(),dueAt:v.number(),expiresAt:v.number(),leaseUntil:v.optional(v.number()),acceptedAt:v.optional(v.number()),reason:v.optional(v.string())}).index('by_event_device',['eventId','deviceId']).index('by_due',['status','dueAt']).index('by_lease',['status','leaseUntil']).index('by_expiry',['expiresAt']),

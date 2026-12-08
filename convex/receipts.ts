@@ -6,19 +6,21 @@ import {Ledger} from './domain.js';
 import {customerSession} from './customerSecurity';
 import {quotaInfo,reserveQuota,releaseQuota} from './whatsappQuota';
 
+import {whatsappAllowed,requireWhatsApp} from './subscriptions';
+
 const GAP=180000,LEASE=90000;
 const config=(ctx:any,user:any)=>ctx.db.query('whatsapp').withIndex('by_owner',(q:any)=>q.eq('owner',user)).unique();
 function phone(value:any){let n=String(value||'').trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);else if(/^7\d{9}$/.test(n))n='964'+n;return /^[1-9]\d{7,14}$/.test(n)?n:null;}
 
 // A token makes superseded scheduled actions harmless. Scheduling is atomic with writes.
 async function wake(ctx:any,user:any,at:number){
-  const c=await config(ctx,user);if(!c?.enabled||!c.phone||c.wakeAt!==undefined&&c.wakeAt<=at)return;
+  const c=await config(ctx,user);if(!await whatsappAllowed(ctx,user)||!c?.enabled||!c.phone||c.wakeAt!==undefined&&c.wakeAt<=at)return;
   const token=(c.wakeToken||0)+1;
   await ctx.db.patch('whatsapp',c._id,{wakeAt:at,wakeToken:token});
   await ctx.scheduler.runAt(at,internal.receipts.dispatch,{user,token});
 }
 export async function enqueuePayment(ctx:any,user:any,data:any,payment:any){
-  const c=await config(ctx,user);if(!c?.enabled)return;
+  const c=await config(ctx,user);if(!c?.enabled||!await whatsappAllowed(ctx,user))return;
   if(await ctx.db.query('whatsappReceipts').withIndex('by_owner_payment',(q:any)=>q.eq('owner',user).eq('paymentId',payment.id)).unique())return;
   const customer=data.customers.find((x:any)=>x.id===payment.customerId),recipient=phone(customer?.phone);
   if(!recipient)throw new ConvexError('ضيف رقم واتساب صحيح للزبون قبل تثبيت التسديد حتى يوصله الوصل.');
@@ -41,6 +43,7 @@ export const settings=query({args:{},handler:async(ctx)=>{
   return {enabled:!!c?.enabled,ready:!!c?.phone,phone:c?.phone||null,recent:recent.map(r=>({id:r._id,paymentId:r.sourcePaymentId||r.paymentId,kind:r.kind||'PAYMENT',recipient:r.recipient,status:r.status,createdAt:r.createdAt,notBefore:r.notBefore||null,reason:r.reason||null}))};
 }});
 export const configure=internalMutation({args:{user:v.id('users'),enabled:v.boolean(),phone:v.optional(v.string())},handler:async(ctx,a)=>{
+  if(a.enabled)await requireWhatsApp(ctx,a.user);
   let c=await config(ctx,a.user);
   if(c)await ctx.db.patch('whatsapp',c._id,{enabled:a.enabled,...(a.phone?{phone:a.phone}:{})});
   else await ctx.db.insert('whatsapp',{owner:a.user,enabled:a.enabled,...(a.phone?{phone:a.phone}:{})});
@@ -63,6 +66,7 @@ export const setEnabled=action({args:{enabled:v.boolean()},handler:async(ctx,{en
   const user=await owner(ctx);
   await ctx.runMutation(internal.receipts.configure,{user,enabled});
 }});
+export const resume=internalMutation({args:{user:v.id('users')},handler:async(ctx,{user})=>{await wake(ctx,user,Date.now());}});
 async function callBridge(user:any,operation:string,data:any):Promise<any>{
   const base=process.env.WHATSAPP_BRIDGE_URL?.trim(),secret=process.env.WHATSAPP_BRIDGE_SECRET?.trim();
   if(!base||!secret)throw Error('BRIDGE_NOT_CONFIGURED');
@@ -72,7 +76,7 @@ async function callBridge(user:any,operation:string,data:any):Promise<any>{
 export const claim=internalMutation({args:{user:v.id('users'),token:v.number()},handler:async(ctx,{user,token}):Promise<any>=>{
   let c=await config(ctx,user);if(!c||c.wakeToken!==token||c.wakeAt===undefined)return null;
   await ctx.db.patch('whatsapp',c._id,{wakeAt:undefined});
-  if(!c.enabled)return null;
+  if(!c.enabled||!await whatsappAllowed(ctx,user))return null;
   const now=Date.now();let row=c.activeReceipt?await ctx.db.get('whatsappReceipts',c.activeReceipt):null;
   if(row?.status==='SENDING'){
     if((row.attemptedAt||0)+LEASE>now){await wake(ctx,user,(row.attemptedAt||0)+LEASE);return null;}
@@ -123,11 +127,12 @@ export const reminderInfo=query({args:{shop:v.id('stores'),token:v.string(),paym
  const s=await customerSession(ctx,a.shop,a.token);await paymentForCustomer(ctx,s,a.paymentId);
  const c=await config(ctx,s.store.owner),recipient=phone(s.customer.phone),r=await ctx.db.query('whatsappReminders').withIndex('by_shop_customer_payment',q=>q.eq('shop',a.shop).eq('customerId',s.customer.id).eq('paymentId',a.paymentId)).unique();
  const receipt=r?.receiptId?await ctx.db.get('whatsappReceipts',r.receiptId):null;
- return {enabled:!!c?.enabled&&!!recipient,requestCount:r?.requestCount||0,status:r?.status||null,receiptStatus:receipt?.status||null,availableAt:receipt?.notBefore||null,quota:c?.phone&&recipient?await quotaInfo(ctx,c.phone,recipient):{used:0,limit:2,availableAt:null}};
+ return {enabled:!!c?.enabled&&!!recipient&&await whatsappAllowed(ctx,s.store.owner),requestCount:r?.requestCount||0,status:r?.status||null,receiptStatus:receipt?.status||null,availableAt:receipt?.notBefore||null,quota:c?.phone&&recipient?await quotaInfo(ctx,c.phone,recipient):{used:0,limit:2,availableAt:null}};
 }});
 export const requestReminder=mutation({args:{shop:v.id('stores'),token:v.string(),paymentId:v.string(),clientId:v.string()},handler:async(ctx,a)=>{
  if(!/^[a-zA-Z0-9-]{16,80}$/.test(a.clientId))throw new ConvexError('طلب التذكير مو صحيح.');
  const s=await customerSession(ctx,a.shop,a.token),payment=await paymentForCustomer(ctx,s,a.paymentId),c=await config(ctx,s.store.owner);
+ await requireWhatsApp(ctx,s.store.owner);
  if(!c?.enabled||!c.phone||!phone(s.customer.phone))throw new ConvexError('خلي المحل يربط واتساب ويضيف رقمك حتى يگدر يدزلك التذكير.');
  const payments=await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',s.store.owner).eq('kind','transactions')).collect();
  const latest=payments.filter(r=>r.data.type==='debt_payment'&&r.data.customerId===s.customer.id).sort((a,b)=>b.position-a.position)[0];if(latest?._id!==payment._id)throw new ConvexError('أكو تسديد أحدث. افتح آخر تسديد واطلب التذكير من عنده.');
@@ -143,7 +148,7 @@ export async function pendingReminders(ctx:any,user:any){
  return Promise.all(rows.map(async(r:any)=>{const customer=await ctx.db.query('records').withIndex('by_owner_kind_id',(q:any)=>q.eq('owner',user).eq('kind','customers').eq('recordId',r.customerId)).unique(),recipient=phone(customer?.data.phone);return {id:r._id,customerName:r.customerName,paymentId:r.paymentId,requestCount:r.requestCount,lastRequestedAt:r.lastRequestedAt,quota:c?.phone&&recipient?await quotaInfo(ctx,c.phone,recipient):{used:0,limit:2,availableAt:null}};}));
 }
 export const sendReminder=mutation({args:{id:v.id('whatsappReminders')},handler:async(ctx,a)=>{
- const user=await owner(ctx),r=await ctx.db.get('whatsappReminders',a.id);if(!r||r.owner!==user)throw new ConvexError('طلب التذكير مو إلك.');if(r.status==='QUEUED')return {id:r.receiptId};
+ const user=await owner(ctx);await requireWhatsApp(ctx,user);const r=await ctx.db.get('whatsappReminders',a.id);if(!r||r.owner!==user)throw new ConvexError('طلب التذكير مو إلك.');if(r.status==='QUEUED')return {id:r.receiptId};
  const c=await config(ctx,user);if(!c?.enabled||!c.phone)throw new ConvexError('اربط واتساب وفعّل الوصولات بالأول.');
  const customer=await ctx.db.query('records').withIndex('by_owner_kind_id',q=>q.eq('owner',user).eq('kind','customers').eq('recordId',r.customerId)).unique(),recipient=phone(customer?.data.phone);
  const payment=await ctx.db.query('records').withIndex('by_owner_kind_id',q=>q.eq('owner',user).eq('kind','transactions').eq('recordId',r.paymentId)).unique();

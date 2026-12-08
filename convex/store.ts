@@ -5,6 +5,7 @@ import {owner} from './identity';
 import {enqueuePayment,cancelMissingPayments} from './receipts';
 import {syncAccess} from './customerPortal';
 import {enqueuePurchase} from './push';
+import {hasSubscription} from './subscriptions';
 export {owner} from './identity';
 
 const kinds=['categories','products','customers','transactions'] as const;
@@ -31,9 +32,12 @@ export const save=mutation({args:{expectedRevision:v.number(),data:v.any(),resto
   }
   data.customers=Ledger.customerCodes(data.customers);
   BackupData.validate(data);
+  const subscribed=await hasSubscription(ctx,user);
   const newPayments:any[]=[];let catalogChanged=false;const categoryNames=new Map(data.categories.map((c:any)=>[c.id,c.name]));
   for(const kind of kinds){
     const old=await ctx.db.query('records').withIndex('by_owner_kind',q=>q.eq('owner',user).eq('kind',kind)).collect();
+    const limit=kind==='customers'?50:kind==='products'?50:Infinity;
+    if(!subscribed&&data[kind].length>limit){const ids=new Set(old.map(r=>r.recordId));if(data[kind].some((r:any)=>!ids.has(r.id)))throw new ConvexError(kind==='customers'?'وصلت حد الحساب العادي: ٥٠ زبون. فعّل الاشتراك حتى تضيف زبائن أكثر.':'وصلت حد الحساب العادي: ٥٠ مادة. فعّل الاشتراك حتى تضيف مواد أكثر.');}
     const existing=new Map(old.map(r=>[r.recordId,r]));
     for(const [position,record] of data[kind].entries()){
       const previous=existing.get(record.id);existing.delete(record.id);

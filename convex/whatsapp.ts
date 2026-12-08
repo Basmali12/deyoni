@@ -6,6 +6,7 @@ import {internal} from './_generated/api';
 export function normalizePhone(value:string){let n=value.trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\s()+-]/g,'');if(n.startsWith('00'))n=n.slice(2);if(/^07\d{9}$/.test(n))n='964'+n.slice(1);else if(/^7\d{9}$/.test(n))n='964'+n;if(!/^[1-9]\d{7,14}$/.test(n))throw new ConvexError('اكتب رقم صحيح ويا رمز الدولة، مثل +9647XXXXXXXXX.');return n;}
 async function bridge(ctx:any,operation:string,data:any={}):Promise<any>{
   const merchant=await owner(ctx),base=process.env.WHATSAPP_BRIDGE_URL?.trim(),secret=process.env.WHATSAPP_BRIDGE_SECRET?.trim();
+  await ctx.runQuery(internal.subscriptions.requireAccess,{user:merchant});
   if(!base||!secret)throw new ConvexError('خدمة واتساب غير مهيأة لهذا الإصدار بعد.');
   if(['activate','pair','qr'].includes(operation)&&!await ctx.runQuery(internal.receipts.activationEnabled,{user:merchant}))throw new ConvexError('فعّل إرسال الوصولات التلقائية بالأول، وبعدين اربط واتساب محلك.');
   let r:Response;try{r=await fetch(base+'/'+operation,{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({...data,merchant}),signal:AbortSignal.timeout(55000)});}catch{throw new ConvexError('انقطع الاتصال بخدمة واتساب. لا تعيد الإرسال إذا كانت نتيجة التجربة مو معروفة.');}

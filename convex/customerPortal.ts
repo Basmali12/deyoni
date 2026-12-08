@@ -1,3 +1,4 @@
+import {hasSubscription,requirePayments} from './subscriptions';
 import {action,query,mutation,internalAction,internalQuery,internalMutation} from './_generated/server';
 import {v,ConvexError} from 'convex/values';
 import {internal} from './_generated/api';
@@ -71,7 +72,7 @@ export const account=query({args:{shop:v.id('stores'),token:v.string()},handler:
  const s=await customerSession(ctx,a.shop,a.token),rows=await ledger(ctx,s.store.owner),transactions=rows.map((r:any)=>r.data).filter((t:any)=>t.customerId===s.customer.id);
  const config=await paymentConfig(ctx,s.store.owner);
 
- return {name:s.customer.name,storeName:s.store.settings.name,balanceIqd:Ledger.balance({transactions},s.customer.id)/100,expiresAt:s.session.expiresAt,transactions:transactions.map((t:any)=>({id:t.id,type:t.type,at:t.at,amountIqd:t.totalCents/100,lines:(t.lines||[]).map((l:any)=>({name:l.name,quantity:l.quantity,totalIqd:l.totalCents/100}))})),payments:config?.enabled&&config.cardholderName?.trim()?{enabled:true,cardholderName:config.cardholderName,masterNumber:config.masterNumber,terms:config.terms,referenceMode:config.referenceMode||'optional'}:{enabled:false,notReady:!!config?.enabled}};
+ return {name:s.customer.name,storeName:s.store.settings.name,balanceIqd:Ledger.balance({transactions},s.customer.id)/100,expiresAt:s.session.expiresAt,transactions:transactions.map((t:any)=>({id:t.id,type:t.type,at:t.at,amountIqd:t.totalCents/100,lines:(t.lines||[]).map((l:any)=>({name:l.name,quantity:l.quantity,totalIqd:l.totalCents/100}))})),payments:!await hasSubscription(ctx,s.store.owner)?{enabled:false,locked:true,masterNumber:'',cardholderName:'',terms:''}:config?.enabled&&config.cardholderName?.trim()?{enabled:true,cardholderName:config.cardholderName,masterNumber:config.masterNumber,terms:config.terms,referenceMode:config.referenceMode||'optional'}:{enabled:false,notReady:!!config?.enabled}};
 }});
 export const products=query({args:{shop:v.id('stores'),token:v.string()},handler:async(ctx,a)=>{
  const s=await customerSession(ctx,a.shop,a.token);
@@ -93,7 +94,7 @@ export const productImage=action({args:{shop:v.id('stores'),token:v.string(),pro
 
 export const merchantSettings=query({args:{},handler:async(ctx)=>{const user=await owner(ctx),store=await getStore(ctx,user),c=await paymentConfig(ctx,user);return {shop:store?._id,enabled:!!c?.enabled,masterNumber:c?.masterNumber||'',cardholderName:c?.cardholderName||'',terms:c?.terms||'',referenceMode:c?.referenceMode||'optional'};}});
 export const saveSettings=mutation({args:{enabled:v.boolean(),masterNumber:v.string(),terms:v.string(),cardholderName:v.optional(v.string()),referenceMode:v.optional(v.union(v.literal('hidden'),v.literal('optional'),v.literal('required')))},handler:async(ctx,a)=>{
- const user=await owner(ctx),masterNumber=a.masterNumber.replace(/[\s-]/g,'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)),terms=a.terms.trim(),c=await paymentConfig(ctx,user),cardholderName=(a.cardholderName??c?.cardholderName??'').trim();
+ const user=await owner(ctx);await requirePayments(ctx,user);const masterNumber=a.masterNumber.replace(/[\s-]/g,'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)),terms=a.terms.trim(),c=await paymentConfig(ctx,user),cardholderName=(a.cardholderName??c?.cardholderName??'').trim();
  if(a.enabled&&cardholderName.length<2)throw new ConvexError('اكتب اسم صاحب البطاقة مثل ما يطلع وقت التحويل.');if(cardholderName.length>120)throw new ConvexError('اسم صاحب البطاقة لازم ما يزيد عن ١٢٠ حرف.');
  if(a.enabled&&(!/^\d{12,19}$/.test(masterNumber)||terms.length<10))throw new ConvexError('اكتب رقم البطاقة وشروط التحويل قبل التفعيل.');if(masterNumber.length>19||terms.length>3000)throw new ConvexError('تأكد من طول الرقم والشروط.');
  const data={owner:user,enabled:a.enabled,masterNumber,terms,cardholderName,referenceMode:a.referenceMode??c?.referenceMode??'optional'};if(c)await ctx.db.replace('electronicPayments',c._id,data);else await ctx.db.insert('electronicPayments',data);
@@ -103,7 +104,7 @@ export const createRequest=internalMutation({args:{shop:v.id('stores'),token:v.s
  const s=await customerSession(ctx,a.shop,a.token);
  const old=await ctx.db.query('paymentRequests').withIndex('by_shop_customer_client',q=>q.eq('shop',a.shop).eq('customerId',s.customer.id).eq('clientId',a.clientId)).unique();if(old){if(old.amountIqd!==a.amountIqd||old.reference!==a.reference)throw new ConvexError('هالطلب مندز من قبل بتفاصيل مختلفة. شوف طلباتك.');return {id:old._id,created:false};}
  if((a.reference&&await ctx.db.query('deletedPaymentRequests').withIndex('by_owner_reference',q=>q.eq('owner',s.store.owner).eq('reference',a.reference)).first())||await ctx.db.query('deletedPaymentRequests').withIndex('by_shop_customer_client',q=>q.eq('shop',a.shop).eq('customerId',s.customer.id).eq('clientId',a.clientId)).first())throw new ConvexError('هذا الطلب أو رقم الحوالة مسجل من قبل وانحذف من القائمة.');
- const c=await paymentConfig(ctx,s.store.owner);if(c?.enabled&&!c.cardholderName?.trim())throw new ConvexError('المحل بعده ما كمّل اسم صاحب البطاقة. خلي التاجر يكمّل الإعدادات.');if(!c?.enabled)throw new ConvexError('التسديد الإلكتروني متوقف هسه.');
+ await requirePayments(ctx,s.store.owner);const c=await paymentConfig(ctx,s.store.owner);if(c?.enabled&&!c.cardholderName?.trim())throw new ConvexError('المحل بعده ما كمّل اسم صاحب البطاقة. خلي التاجر يكمّل الإعدادات.');if(!c?.enabled)throw new ConvexError('التسديد الإلكتروني متوقف هسه.');
  if(!Number.isSafeInteger(a.amountIqd)||a.amountIqd<=0||!Number.isSafeInteger(a.amountIqd*100))throw new ConvexError('اكتب مبلغ مضبوط بالدينار العراقي.');
  if(!a.proof&&!a.proofDriveFileId)throw new ConvexError('ارفع صورة الوصل.');
  const mode=c.referenceMode||'optional';if(mode==='required'&&!a.reference.trim())throw new ConvexError('رقم الحوالة مطلوب حسب إعدادات المحل.');if(mode==='hidden'&&a.reference)throw new ConvexError('حقل الحوالة مخفي بهالمحل.');
@@ -166,7 +167,7 @@ export const proofImage=action({args:{id:v.id('paymentRequests'),shop:v.optional
  const user=a.token?undefined:await owner(ctx);const proof=await ctx.runQuery(internal.customerPortal.proofData,{...a,...(user?{user}:{})});if(proof.driveFileId)return readProof(ctx,proof.owner,proof.driveFileId,proof.mimeType);if(!proof.storageId)throw new ConvexError('الصورة مو متوفرة.');const blob=await ctx.storage.get(proof.storageId);if(!blob)throw new ConvexError('الصورة مو متوفرة.');const bytes=new Uint8Array(await blob.arrayBuffer());let text='';for(const b of bytes)text+=String.fromCharCode(b);return 'data:'+blob.type+';base64,'+btoa(text);
 }});
 
-export const configForProof=internalQuery({args:{user:v.id('users')},handler:async(ctx,a)=>paymentConfig(ctx,a.user)});
+export const configForProof=internalQuery({args:{user:v.id('users')},handler:async(ctx,a)=>{await requirePayments(ctx,a.user);return paymentConfig(ctx,a.user);}});
 export const cleanupRecord=internalQuery({args:{id:v.id('deletedPaymentRequests')},handler:async(ctx,a)=>ctx.db.get('deletedPaymentRequests',a.id)});
 export const cleanupDone=internalMutation({args:{id:v.id('deletedPaymentRequests')},handler:async(ctx,a)=>{if(await ctx.db.get('deletedPaymentRequests',a.id))await ctx.db.patch('deletedPaymentRequests',a.id,{proofDriveFileId:undefined});}});
 export const cleanupDriveProof=internalAction({args:{id:v.id('deletedPaymentRequests'),attempt:v.number()},handler:async(ctx,a):Promise<void>=>{

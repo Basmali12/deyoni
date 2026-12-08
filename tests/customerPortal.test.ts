@@ -13,6 +13,7 @@ function setup(){mockProofDrive();vi.useFakeTimers();vi.stubEnv('CUSTOMER_CODE_K
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();vi.useRealTimers();});
 async function merchant(t:any,name='A'){
  const user=await t.run((ctx:any)=>ctx.db.insert('users',{name,email:name+'@example.com'}));const session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:user});const client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});await t.mutation(internal.drive.putConnection,{user,refreshToken:'refresh-'+user,folderId:'folder-'+user});
+ await t.run((ctx:any)=>ctx.db.insert('subscriptions',{owner:user,expiresAt:Date.now()+31536000000,updatedAt:Date.now(),updatedBy:user}));
  const s=await client.query(api.store.snapshot,{});s.data.customers=[{id:'c1',name:'زبون '+name,phone:'07701234567',notes:''},{id:'c2',name:'زبون ثان',phone:'',notes:''}];
  const data=Ledger.openingDebt(s.data,{id:'opening',customerId:'c1',amount:1000,debtDate:'2026-12-06',at:'2026-12-06T12:00:00Z',notes:'اختبار'});await client.mutation(api.store.save,{expectedRevision:0,data});
  await client.mutation(api.customerPortal.saveSettings,{enabled:true,masterNumber:'5555444433331111',cardholderName:'تاجر تجربة',terms:'اختبار فقط. لا تحول أموالاً حقيقية.'});

@@ -18,7 +18,7 @@ declare const CustomerPortal:any;
 declare const BannerSettings:any;
 declare const __CONVEX_URL__:string;
 const client=new ConvexReactClient(__CONVEX_URL__);
-let hooks:any,user:any=null,revision=-1,ready=false,signOutAction:any,drive:any={connected:false},uiDefaults:any={},unsubscribe:(()=>void)|undefined;
+let hooks:any,user:any=null,revision=-1,ready=false,signOutAction:any,drive:any={connected:false},uiDefaults:any={},unsubscribe:(()=>void)|undefined,unsubscribeUser:(()=>void)|undefined;
 const images=new Map<string,string>(),uploads=new Map<string,string>();
 const message=(e:any)=>typeof e?.data==='string'?e.data:(e?.message||'ما گدرنا نتصل. جرّب مرة ثانية.');
 function decorate(data:any){const copy=structuredClone(data);copy.ui={...uiDefaults,...hooks.read().ui};copy.cart=hooks.read().cart;copy.drafts=hooks.read().drafts;return copy;}
@@ -32,7 +32,7 @@ function Auth(){
   async function connectDrive(){setError('');setConnecting(true);try{location.assign(await client.action(api.drive.start,{redirect:location.origin+location.pathname}));}catch(e){setError(message(e));setConnecting(false);}}
   useEffect(()=>{signOutAction=signOut;},[signOut]);
   useEffect(()=>{
-    if(isLoading)return;let active=true;photoGeneration++;pendingPhotos.clear();unsubscribe?.();ready=false;revision=-1;
+    if(isLoading)return;let active=true;photoGeneration++;pendingPhotos.clear();unsubscribe?.();unsubscribeUser?.();ready=false;revision=-1;
     document.body.classList.toggle('cloud-locked',!isAuthenticated);
     if(!isAuthenticated){void clearMerchantCache(cacheScope);cacheScope="";user=null;drive={connected:false};setNeedsDrive(false);images.clear();uploads.clear();WhatsAppSettings.reset();ReceiptSettings.reset();CustomerPortal.reset();BannerSettings.reset();hooks.clear();return;}
     document.body.classList.add('cloud-locked');
@@ -51,9 +51,10 @@ function Auth(){
       try{await client.action(api.drive.verify,{});}catch(e){if(active)setNeedsDrive(true);throw e;}
       if(!active)return;setNeedsDrive(false);setConnecting(false);
       await client.mutation(api.store.initialize,{});const snapshot=await client.query(api.store.snapshot,{});if(!active)return;
+      const accountWatch=client.watchQuery(api.users.current,{});unsubscribeUser=accountWatch.onUpdate(()=>{const next=accountWatch.localQueryResult();if(active&&next){const changed=user?.subscriptionExpiresAt!==next.subscriptionExpiresAt||user?.notificationQuota?.used!==next.notificationQuota?.used||user?.notificationQuota?.unlimited!==next.notificationQuota?.unlimited;user=next;if(changed)window.dispatchEvent(new Event('deyoni-subscription'));}});
       installSnapshot(snapshot);const watch=client.watchQuery(api.store.snapshot,{});unsubscribe=watch.onUpdate(()=>{try{installSnapshot(watch.localQueryResult());}catch{toast('المزامنة ما كملت. تأكد من النت وجرب.');}});setError('');document.body.classList.remove('cloud-locked');
     }catch(e){if(active){document.body.classList.add('cloud-locked');setConnecting(false);setError(message(e));}}})();
-    return()=>{active=false;photoGeneration++;pendingPhotos.clear();unsubscribe?.();};
+    return()=>{active=false;photoGeneration++;pendingPhotos.clear();unsubscribe?.();unsubscribeUser?.();};
   },[isLoading,isAuthenticated,attempt]);
   if(isAuthenticated&&needsDrive)return <section className="cloud-login-card"><div className="cloud-login-mark">د</div><h1>نربط صور محلك</h1><p>نحفظ صور المنتجات والوصولات بدرايفك، على نفس إيميل دخولك.</p><p className="drive-account" dir="ltr">{user?.email}</p><button className="primary-button" disabled={connecting} onClick={connectDrive}>{connecting?'دا نفتح إذن Google…':'كمّل ربط درايف'}</button>{error&&<p role="alert" className="form-error">{error}</p>}<button className="outline-button" disabled={connecting} onClick={()=>signOut()}>ادخل بحساب ثاني</button></section>;
   if(isAuthenticated&&error)return <section className="cloud-login-card"><h1>ما كمل فتح المحل</h1><p role="alert" className="form-error">{error}</p><button className="primary-button" onClick={()=>{setError('');setAttempt(n=>n+1);}}>جرّب مرة ثانية</button><button className="outline-button" onClick={()=>signOut()}>اطلع من الحساب</button></section>;
@@ -63,6 +64,11 @@ function Auth(){
 
 const Cloud={
   enabled:true,
+  canAdd(kind:'products'|'customers'){return Cloud.whatsappAllowed()||hooks.read()[kind].length<(50);},
+  notificationQuota(){return user?.notificationQuota||{unlimited:false,used:0,limit:25};},
+  accountId(){return user?.id||'';},
+  subscriptionExpiresAt(){return user?.subscriptionExpiresAt||0;},
+  whatsappAllowed(){return (user?.subscriptionExpiresAt||0)>Date.now();},
   async start(options:any){listenForPurchasePush().catch(()=>{});hooks=options;uiDefaults=structuredClone(hooks.read().ui);document.body.classList.add('cloud-locked');const root=document.createElement('div');root.id='cloud-auth-root';document.body.append(root);createRoot(root).render(<ConvexAuthProvider client={client} storageNamespace={'deyoni:'+__CONVEX_URL__} api={{refreshSession:api.auth.refreshSession,signOut:api.auth.signOut,isAuthenticated:api.auth.isAuthenticated}}><Auth/></ConvexAuthProvider>);},
   saveUI(){return true;},
   isReady(){return ready;},

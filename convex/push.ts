@@ -2,6 +2,7 @@ import {mutation,query,internalMutation} from './_generated/server';
 import {v,ConvexError} from 'convex/values';
 import {internal} from './_generated/api';
 import {customerSession,hash} from './customerSecurity';
+import {reserveNotification} from './notificationQuota';
 
 const auth={shop:v.id('stores'),token:v.string()},day=86400000;
 async function validDevice(ctx:any,device:any){
@@ -31,6 +32,7 @@ export async function enqueuePurchase(ctx:any,owner:any,shop:any,transaction:any
  if(await ctx.db.query('purchaseNotifications').withIndex('by_transaction',(q:any)=>q.eq('shop',shop).eq('transactionId',transaction.id)).first())return;
  const devices=[];for(const device of await ctx.db.query('pushDevices').withIndex('by_customer',(q:any)=>q.eq('shop',shop).eq('customerId',transaction.customerId).eq('active',true)).collect())if((!process.env.FCM_TEST_DEVICE||device.deviceId===process.env.FCM_TEST_DEVICE)&&await validDevice(ctx,device))devices.push(device);
  if(!devices.length)return;
+ if(!await reserveNotification(ctx,owner))return;
  const now=Date.now(),expiresAt=now+30*day,eventId=await ctx.db.insert('purchaseNotifications',{owner,shop,customerId:transaction.customerId,transactionId:transaction.id,createdAt:now,expiresAt});
  for(const device of devices){const id=await ctx.db.insert('pushDeliveries',{eventId,deviceId:device._id,tokenHash:device.tokenHash,status:'PENDING',attempts:0,dueAt:now,expiresAt});await ctx.scheduler.runAfter(0,internal.pushDelivery.dispatch,{id});}
 }

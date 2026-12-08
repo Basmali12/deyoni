@@ -20,6 +20,7 @@ it.each(['ack_loss','simultaneous_reconnect'])('measures 100 isolated merchant q
  try{
   for(let i=0;i<100;i++){
    const id=await t.run(ctx=>ctx.db.insert('users',{name:'SIM '+i,email:'sim'+i+'@example.invalid'}));
+   await t.run(ctx=>ctx.db.insert('subscriptions',{owner:id,expiresAt:Date.now()+31536000000,updatedAt:Date.now(),updatedBy:id}));
    const session=await t.mutation((componentsGeneric() as any).auth.testing.create,{userId:id});const client=t.withIdentity({subject:session});await client.mutation(api.store.initialize,{});
    let snapshot=await client.query(api.store.snapshot,{});snapshot.data.customers=[{id:'customer',name:'SIM customer',phone:'12125550100',notes:''}];
    let data=Ledger.openingDebt(snapshot.data,{customerId:'customer',amount:10000,debtDate:'2026-12-07',notes:'simulation',id:'opening-'+i,at:new Date(base).toISOString()});
