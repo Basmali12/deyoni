@@ -48,3 +48,5 @@ body{min-width:0}.app-shell,main,#page-content{min-width:0}
 @media(max-width:650px){.settings-menu{grid-template-columns:1fr;gap:10px}.settings-menu-item{min-height:84px;padding:14px;gap:12px;border-radius:15px}.settings-menu-icon{width:43px;height:43px;border-radius:13px}.settings-menu-label strong{font-size:13px}.settings-detail-head{gap:12px;align-items:flex-start}.settings-detail-head>h2{font-size:15px;padding-top:8px}.settings-back{padding:9px 11px}}
 
 .settings-account{max-width:1050px;margin:0 auto 18px;padding:20px;display:grid;gap:14px}.settings-account small{display:block;color:var(--muted,#799087);margin-top:5px}.settings-account-id,.settings-account-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.settings-account-id input{min-width:0;flex:1;background:#f3f8f5;border:1px solid #dce7e1;border-radius:12px;padding:12px;font:inherit}.settings-account-actions button{min-height:42px}.subscription-locked .settings-menu-icon{background:#f0f3f1;color:#78897f}
+
+.developer-contact{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}.developer-contact .outline-button{text-decoration:none}

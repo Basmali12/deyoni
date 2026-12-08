@@ -22,6 +22,7 @@ button{background:var(--green);color:white;border:1px solid var(--green)}
 article{background:#fff;border:1px solid var(--line);border-radius:19px;padding:20px 23px}
 article h3{margin:0 0 8px}article p,.customer p{margin:0;color:var(--muted)}
 .customer{display:flex;align-items:center;gap:28px;padding-block:46px}.customer img{border-radius:23px}.customer h2{margin-bottom:8px}
+.plan-actions{margin-top:14px}
 .plans{padding-block:12px 52px}.plan-grid article:last-child{background:#e8f4ed}
 footer{border-top:1px solid var(--line);color:var(--muted)}
 dialog{width:min(540px,calc(100% - 32px));border:1px solid var(--line);border-radius:22px;padding:24px;color:var(--ink)}
